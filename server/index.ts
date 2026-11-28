@@ -171,20 +171,13 @@ app.get('/api/health', (_req: Request, res: Response) => {
   });
 });
 
-// Static Client Serving (Production or Built Client)
-const clientDistPath = path.resolve(process.cwd(), 'dist/client');
-if (fs.existsSync(clientDistPath)) {
-  app.use(express.static(clientDistPath));
-  app.use((req: Request, res: Response, next: NextFunction) => {
-    if (req.path.startsWith('/api')) {
-      return next();
-    }
-    if (req.method === 'GET') {
-      return res.sendFile(path.join(clientDistPath, 'index.html'));
-    }
-    next();
+// Mobile API-Only Root Endpoint (Web platform removed per requirement)
+app.get('/', (_req: Request, res: Response) => {
+  res.json({
+    service: 'Lily Community Center Mobile API',
+    status: 'running',
   });
-}
+});
 
 // Centralized Safe Error Handling Middleware (never leaks stack traces or PII in production)
 app.use((err: any, _req: Request, res: Response, _next: NextFunction) => {

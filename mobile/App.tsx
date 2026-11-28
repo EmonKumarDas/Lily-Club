@@ -16,6 +16,7 @@ import {
   Animated,
   PanResponder,
   Share,
+  AppState,
 } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -487,16 +488,75 @@ export default function App() {
   };
 
   const actionLockRef = useRef(false);
+  const pendingHandoffRef = useRef<string | null>(null);
+  const pollTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+
+  const checkPendingGoogleHandoff = useCallback(async () => {
+    const handoffId = pendingHandoffRef.current;
+    if (!handoffId) return;
+    try {
+      const res = await apiFetch<{ pending: boolean; token?: string }>('/api/auth/google/poll', {
+        method: 'POST',
+        body: JSON.stringify({ handoffId }),
+      });
+      if (!res.pending && res.token) {
+        pendingHandoffRef.current = null;
+        if (pollTimerRef.current) {
+          clearInterval(pollTimerRef.current);
+          pollTimerRef.current = null;
+        }
+        await setAuthToken(res.token);
+        await loadSession();
+      }
+    } catch { }
+  }, [loadSession]);
+
+  useEffect(() => {
+    const subAppState = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'active' && pendingHandoffRef.current) {
+        void checkPendingGoogleHandoff();
+      }
+    });
+    const subLink = Linking.addEventListener('url', () => {
+      if (pendingHandoffRef.current) {
+        void checkPendingGoogleHandoff();
+      }
+    });
+    return () => {
+      subAppState.remove();
+      subLink.remove();
+      if (pollTimerRef.current) clearInterval(pollTimerRef.current);
+    };
+  }, [checkPendingGoogleHandoff]);
+
   const handleGoogleLogin = async () => {
     if (actionLockRef.current) return;
     actionLockRef.current = true;
     try {
       setAuthLoading(true);
-      const res = await apiFetch<{ url: string }>('/api/auth/google/url');
+      const randPart = () => Math.random().toString(36).slice(2, 12);
+      const handoffId = `hnd_${Date.now()}_${randPart()}_${randPart()}_${randPart()}`.slice(0, 64);
+      pendingHandoffRef.current = handoffId;
+
+      if (pollTimerRef.current) clearInterval(pollTimerRef.current);
+      let ticks = 0;
+      pollTimerRef.current = setInterval(() => {
+        ticks++;
+        if (ticks > 60 || !pendingHandoffRef.current) {
+          if (pollTimerRef.current) clearInterval(pollTimerRef.current);
+          pollTimerRef.current = null;
+          pendingHandoffRef.current = null;
+          return;
+        }
+        void checkPendingGoogleHandoff();
+      }, 2000);
+
+      const res = await apiFetch<{ url: string }>(`/api/auth/google/url?handoffId=${encodeURIComponent(handoffId)}`);
       if (res.url) {
         await Linking.openURL(res.url);
       }
     } catch (err: any) {
+      pendingHandoffRef.current = null;
       Alert.alert(lang === 'bn' ? 'লগইন ব্যর্থ' : 'Login Failed', err.message);
     } finally {
       setAuthLoading(false);
@@ -3759,7 +3819,7 @@ function renderServerModal(
           />
           <View style={{ flexDirection: 'row', gap: 6, marginVertical: 8, flexWrap: 'wrap' }}>
             <TouchableOpacity
-              onPress={() => setVal('http://172.15.15.220:3000')}
+              onPress={() => setVal('https://lilycc-api.onrender.com')}
               style={{
                 backgroundColor: colors.cardAlt,
                 paddingHorizontal: 8,
@@ -3770,11 +3830,11 @@ function renderServerModal(
               }}
             >
               <Text style={{ fontSize: 11, fontWeight: '700', color: colors.primary }}>
-                🏠 Local Wi-Fi (172.15.15.220)
+                ☁️ 24/7 Cloud Server (Render)
               </Text>
             </TouchableOpacity>
             <TouchableOpacity
-              onPress={() => setVal('https://bad-goat-46.loca.lt')}
+              onPress={() => setVal('http://192.168.200.194:3000')}
               style={{
                 backgroundColor: colors.cardAlt,
                 paddingHorizontal: 8,
@@ -3785,7 +3845,7 @@ function renderServerModal(
               }}
             >
               <Text style={{ fontSize: 11, fontWeight: '700', color: colors.text }}>
-                🌐 Cloud Tunnel
+                🏠 Local Wi-Fi (Dev)
               </Text>
             </TouchableOpacity>
           </View>

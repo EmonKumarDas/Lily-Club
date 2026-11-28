@@ -19,7 +19,7 @@ function detectExpoHostUrl(): string | null {
 }
 
 const ENV_SERVER_URL = (process.env.EXPO_PUBLIC_API_URL || '').trim();
-export const DEFAULT_SERVER_URL = ENV_SERVER_URL || detectExpoHostUrl() || 'http://localhost:3000';
+export const DEFAULT_SERVER_URL = ENV_SERVER_URL || detectExpoHostUrl() || 'https://lilycc-api.onrender.com';
 const KEY_SERVER_URL = 'lily_mobile_server_url';
 const KEY_AUTH_TOKEN = 'lily_mobile_auth_token';
 export const CLIENT_APP_VERSION = '1.0.0';

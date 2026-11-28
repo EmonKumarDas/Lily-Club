@@ -5,21 +5,14 @@
   "main": "index.js",
   "type": "commonjs",
   "scripts": {
-    "build:client": "vite build",
-    "build": "vite build",
     "start": "tsx server/index.ts",
     "dev:server": "tsx watch server/index.ts",
-    "dev:client": "vite",
     "test": "tsx --import ./tests/setup-env.mjs --test tests/*.test.ts",
     "test:rules": "firebase emulators:exec --only firestore \"npx tsx --test tests/emulator/firestore_rules.test.ts\"",
     "db:backup": "node scripts/backup-db.mjs",
     "security:scan": "node scripts/secret-scan.mjs",
-    "dev:all": "concurrently -n \"SERVER,TUNNEL,EXPO\" -c \"blue,green,yellow\" \"tsx server/index.ts\" \"npx localtunnel --port 3000 --subdomain lily-cc-api\" \"cd mobile && npx expo start --clear\"",
     "mobile:start": "cd mobile && npx expo start",
-    "mobile:tunnel": "cd mobile && npx expo start --tunnel",
-    "cap:sync": "vite build && cap sync android",
-    "cap:open": "cap open android",
-    "apk": "vite build && cap sync android && cd android && gradlew.bat assembleDebug"
+    "mobile:tunnel": "cd mobile && npx expo start --tunnel"
   },
   "keywords": [],
   "author": "",

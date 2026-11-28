@@ -36,21 +36,34 @@ import { SESSION_COOKIE_NAME, CSRF_COOKIE_NAME, getSessionCookieOptions, getCsrf
 
 const router = Router();
 
-// Store temporary OAuth states in memory with short TTL
-const oauthStates = new Map<string, number>();
+// Store temporary OAuth states and one-time mobile auth handoffs in memory with short TTL (zero tokens in URLs!)
+const oauthStates = new Map<string, { expiresAt: number; handoffHash: string | null }>();
+const mobileAuthHandoffs = new Map<string, { token: string; expiresAt: number }>();
+
+function hashHandoffId(raw: string): string {
+  return crypto.createHash('sha256').update(raw.trim()).digest('hex');
+}
 
 function isLoopbackAddress(addr: string | undefined): boolean {
   if (!addr) return false;
   return addr === '127.0.0.1' || addr === '::1' || addr === '::ffff:127.0.0.1';
 }
 
-router.get('/google/url', (_req: Request, res: Response) => {
-  const state = generateSecureToken(16);
-  oauthStates.set(state, Date.now() + 10 * 60 * 1000); // 10 min TTL
+router.get('/google/url', (req: Request, res: Response) => {
+  const rawHandoff = typeof req.query.handoffId === 'string' && req.query.handoffId.trim().length >= 24
+    ? req.query.handoffId.trim().slice(0, 128)
+    : null;
+  const handoffHash = rawHandoff ? hashHandoffId(rawHandoff) : null;
 
+  const state = generateSecureToken(16);
   const now = Date.now();
-  for (const [s, exp] of oauthStates.entries()) {
-    if (exp < now) oauthStates.delete(s);
+  oauthStates.set(state, { expiresAt: now + 10 * 60 * 1000, handoffHash });
+
+  for (const [s, info] of oauthStates.entries()) {
+    if (info.expiresAt < now) oauthStates.delete(s);
+  }
+  for (const [h, info] of mobileAuthHandoffs.entries()) {
+    if (info.expiresAt < now) mobileAuthHandoffs.delete(h);
   }
 
   const url = generateGoogleOAuthUrl(state);
@@ -61,15 +74,16 @@ router.get('/google/callback', async (req: Request, res: Response) => {
   const code = req.query.code as string;
   const state = req.query.state as string;
 
-  if (!code || !state || !oauthStates.has(state)) {
+  const stateInfo = state ? oauthStates.get(state) : undefined;
+  if (!code || !state || !stateInfo || stateInfo.expiresAt < Date.now()) {
     res.status(400).send(`
       <!DOCTYPE html>
       <html>
-        <head><title>Authentication Error</title></head>
-        <body style="font-family: sans-serif; text-align: center; padding: 50px;">
+        <head><meta name="viewport" content="width=device-width, initial-scale=1"><title>Authentication Error</title></head>
+        <body style="font-family: sans-serif; text-align: center; padding: 40px;">
           <h2>Security Validation Failed</h2>
-          <p>Invalid or expired OAuth state parameter. Please return to the login page and try again.</p>
-          <a href="/login" style="display: inline-block; padding: 10px 20px; background: #4a2545; color: white; text-decoration: none; border-radius: 10px;">Return to Login</a>
+          <p>Invalid or expired OAuth state. Please return to the Lily Community Center app and try again.</p>
+          <a href="lilycc://auth-complete" style="display: inline-block; padding: 12px 24px; background: #0f766e; color: white; text-decoration: none; border-radius: 10px; font-weight: bold;">Return to App</a>
         </body>
       </html>
     `);
@@ -80,12 +94,13 @@ router.get('/google/callback', async (req: Request, res: Response) => {
 
   try {
     const profile = await verifyGoogleAuthCode(code);
-    const { user, session } = handleUserLoginSession(req, res, {
+    const { user, session, token } = handleUserLoginSession(req, res, {
       google_id: profile.googleId,
       email: profile.email,
       name: profile.name,
       picture: profile.picture,
     });
+    bindSessionDeviceAndReauth(session.id, { reauthAt: Date.now() });
 
     // Check existing rooms for user (signing in proves identity ONLY; grants zero access without active membership)
     const rooms = getUserRooms(user.id);
@@ -105,13 +120,47 @@ router.get('/google/callback', async (req: Request, res: Response) => {
       }
     }
 
-    res.redirect('/');
+    if (stateInfo.handoffHash) {
+      mobileAuthHandoffs.set(stateInfo.handoffHash, {
+        token,
+        expiresAt: Date.now() + 2 * 60 * 1000, // 2-minute one-time exchange window
+      });
+    }
+
+    // Mobile-only handoff page: automatically wakes the native app via lilycc:// scheme (zero token in URL!)
+    res.status(200).send(`
+      <!DOCTYPE html>
+      <html>
+        <head>
+          <meta charset="utf-8" />
+          <meta name="viewport" content="width=device-width, initial-scale=1" />
+          <title>লগইন সফল | Login Successful</title>
+        </head>
+        <body style="font-family: -apple-system, BlinkMacSystemFont, sans-serif; background: #0b1410; color: #f8fafc; text-align: center; padding: 48px 24px;">
+          <div style="max-width: 380px; margin: 0 auto; background: #13221b; border: 1px solid #1f3a2e; border-radius: 16px; padding: 28px 20px;">
+            <div style="font-size: 42px; margin-bottom: 12px;">✅</div>
+            <h2 style="margin: 0 0 8px; color: #10b981;">লগইন সফল হয়েছে!</h2>
+            <p style="margin: 0 0 22px; font-size: 14px; color: #94a3b8;">
+              Google যাচাই সম্পন্ন হয়েছে। এখন স্বয়ংক্রিয়ভাবে অ্যাপে ফিরে যাচ্ছে...
+            </p>
+            <a id="openAppBtn" href="lilycc://auth-complete" style="display: block; padding: 14px 20px; background: #059669; color: #ffffff; text-decoration: none; border-radius: 10px; font-weight: 800; font-size: 15px;">
+              অ্যাপে ফিরে যান (Open App)
+            </a>
+          </div>
+          <script>
+            setTimeout(function () {
+              window.location.replace("lilycc://auth-complete");
+            }, 150);
+          </script>
+        </body>
+      </html>
+    `);
   } catch {
     res.status(500).send(`
       <!DOCTYPE html>
       <html>
-        <head><title>Authentication Error</title></head>
-        <body style="font-family: sans-serif; text-align: center; padding: 50px;">
+        <head><meta name="viewport" content="width=device-width, initial-scale=1"><title>Authentication Error</title></head>
+        <body style="font-family: sans-serif; text-align: center; padding: 40px;">
           <h2>Authentication Failed</h2>
           <p>Could not verify sign-in with Google. Please try again.</p>
           <a href="/login" style="display: inline-block; padding: 10px 20px; background: #4a2545; color: white; text-decoration: none; border-radius: 10px;">Return to Login</a>
@@ -318,6 +367,29 @@ router.delete('/account', requireAuth, (req: Request, res: Response) => {
       messageEn: err.messageEn || err.message,
     });
   }
+});
+
+// One-time Mobile OAuth Handoff Poll (exchanges client-generated handoffId for session token; consumed once!)
+router.post('/google/poll', (req: Request, res: Response) => {
+  const schema = z.object({ handoffId: z.string().min(24).max(128) });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ pending: false, error: 'INVALID_HANDOFF' });
+    return;
+  }
+  const h = hashHandoffId(parsed.data.handoffId);
+  const entry = mobileAuthHandoffs.get(h);
+  if (!entry) {
+    res.json({ pending: true });
+    return;
+  }
+  // Consume immediately (single-use!)
+  mobileAuthHandoffs.delete(h);
+  if (entry.expiresAt < Date.now()) {
+    res.status(401).json({ pending: false, error: 'HANDOFF_EXPIRED' });
+    return;
+  }
+  res.json({ pending: false, token: entry.token });
 });
 
 // Server-verified Google ID Token Sign-In / Fresh Re-Auth (Owner)

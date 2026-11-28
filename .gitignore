@@ -25,6 +25,8 @@ data/firebase-service-account.json
 dist/
 dist-server/
 build/
+*.apk
+*.ipa
 
 # Logs
 logs/
