@@ -82,9 +82,6 @@ export default function App() {
   const splashPulse = useRef(new Animated.Value(1)).current;
   const [isOffline, setIsOffline] = useState(false);
   const [serverError, setServerError] = useState<string | null>(null);
-  const [serverUrlState, setServerUrlState] = useState(DEFAULT_SERVER_URL);
-  const [serverModalOpen, setServerModalOpen] = useState(false);
-  const [serverUrlInput, setServerUrlInput] = useState(DEFAULT_SERVER_URL);
 
   // Auth & Room State
   const [authLoading, setAuthLoading] = useState(true);
@@ -255,10 +252,6 @@ export default function App() {
     setAuthLoading(true);
     setServerError(null);
     try {
-      const url = await getServerUrl();
-      setServerUrlState(url);
-      setServerUrlInput(url);
-
       const tok = await getAuthToken();
       if (!tok) {
         setUser(null);
@@ -900,14 +893,6 @@ export default function App() {
     }
   };
 
-  const handleSaveServerUrl = async () => {
-    if (!serverUrlInput.trim()) return;
-    await setServerUrl(serverUrlInput.trim());
-    setServerUrlState(serverUrlInput.trim().replace(/\/+$/, ''));
-    setServerModalOpen(false);
-    await loadSession();
-  };
-
   const handleLogout = async () => {
     if (actionLockRef.current) return;
     actionLockRef.current = true;
@@ -971,13 +956,13 @@ export default function App() {
                 ? 'আপনি অফলাইনে আছেন — ইন্টারনেট/Wi-Fi সংযোগ নেই'
                 : 'You are Offline — No Internet/Wi-Fi'
               : lang === 'bn'
-                ? `সার্ভারের সাথে সংযোগ নেই (${serverUrlState})`
-                : `Cannot reach server (${serverUrlState})`}
+                ? 'সার্ভারের সাথে সংযোগ পাওয়া যাচ্ছে না'
+                : 'Cannot reach cloud server'}
           </Text>
           <Text style={{ color: colors.textMuted, fontSize: 11 }}>
             {lang === 'bn'
-              ? 'ফোন ও PC একই Wi-Fi তে আছে কিনা দেখুন অথবা Server IP ঠিক করুন।'
-              : 'Ensure phone & PC share Wi-Fi or update Server IP.'}
+              ? 'ইন্টারনেট সংযোগ চালু আছে কিনা দেখে পুনরায় চেষ্টা করুন।'
+              : 'Please check your internet connection and retry.'}
           </Text>
         </View>
         <TouchableOpacity
@@ -987,12 +972,6 @@ export default function App() {
           <Text style={{ color: '#fff', fontSize: 11, fontWeight: '800' }}>
             {lang === 'bn' ? 'পুনরায়' : 'Retry'}
           </Text>
-        </TouchableOpacity>
-        <TouchableOpacity
-          onPress={() => setServerModalOpen(true)}
-          style={[styles.retryPill, { backgroundColor: colors.card, borderWidth: 1, borderColor: colors.border }]}
-        >
-          <Text style={{ color: colors.text, fontSize: 11, fontWeight: '700' }}>IP</Text>
         </TouchableOpacity>
       </View>
     );
@@ -1025,12 +1004,6 @@ export default function App() {
                   size={16}
                   color={colors.primary}
                 />
-              </TouchableOpacity>
-              <TouchableOpacity
-                onPress={() => setServerModalOpen(true)}
-                style={[styles.pillBtn, { backgroundColor: colors.card, borderColor: colors.border }]}
-              >
-                <Ionicons name="server-outline" size={16} color={colors.textMuted} />
               </TouchableOpacity>
             </View>
 
@@ -1254,8 +1227,6 @@ export default function App() {
             }
           }}
         />
-
-        {renderServerModal(serverModalOpen, setServerModalOpen, serverUrlInput, setServerUrlInput, handleSaveServerUrl, colors, lang)}
       </SafeScreen>
     );
   }
@@ -2244,16 +2215,6 @@ export default function App() {
               )}
 
               <TouchableOpacity
-                onPress={() => setServerModalOpen(true)}
-                style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]}
-              >
-                <Text style={{ fontWeight: '800', color: colors.text }}>
-                  🌐 {lang === 'bn' ? 'সার্ভার IP পরিবর্তন' : 'Server URL Settings'}
-                </Text>
-                <Text style={{ fontSize: 12, color: colors.textMuted, marginTop: 2 }}>{serverUrlState}</Text>
-              </TouchableOpacity>
-
-              <TouchableOpacity
                 onPress={() => setActiveRoom(null)}
                 style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]}
               >
@@ -2351,7 +2312,7 @@ export default function App() {
           role={activeRole}
           lang={lang}
           colors={colors}
-          serverUrl={serverUrlState}
+          serverUrl={DEFAULT_SERVER_URL}
           onClose={() => setDetailBookingId(null)}
           onUpdated={loadRoomData}
         />
@@ -3779,88 +3740,12 @@ export default function App() {
             }
           }}
         />
-
-        {renderServerModal(serverModalOpen, setServerModalOpen, serverUrlInput, setServerUrlInput, handleSaveServerUrl, colors, lang)}
     </SafeScreen>
   );
 }
 
 function setLanguageAndSave(lang: 'bn' | 'en', setLang: React.Dispatch<React.SetStateAction<'bn' | 'en'>>) {
   setLang(lang === 'bn' ? 'en' : 'bn');
-}
-
-function renderServerModal(
-  visible: boolean,
-  setVisible: (v: boolean) => void,
-  val: string,
-  setVal: (v: string) => void,
-  onSave: () => void,
-  colors: any,
-  lang: 'bn' | 'en'
-) {
-  return (
-    <Modal visible={visible} transparent animationType="fade" onRequestClose={() => setVisible(false)}>
-      <View style={styles.modalBackdrop}>
-        <View style={[styles.modalBox, { backgroundColor: colors.card, borderColor: colors.border }]}>
-          <Text style={[styles.secHeading, { color: colors.text }]}>
-            {lang === 'bn' ? 'সার্ভার ঠিকানা (URL)' : 'Server URL'}
-          </Text>
-          <Text style={{ fontSize: 11, color: colors.textMuted, marginBottom: 8 }}>
-            {lang === 'bn'
-              ? 'নেটওয়ার্ক পরিবর্তন হলেও Cloud Tunnel দিয়ে যে কোনো স্থান বা সিম ডাটা থেকে টেস্ট করা যায়।'
-              : 'Cloud Tunnel works across all Wi-Fi networks and mobile cellular data.'}
-          </Text>
-          <TextInput
-            value={val}
-            onChangeText={setVal}
-            autoCapitalize="none"
-            placeholder="https://lily-cc-api.loca.lt"
-            style={[styles.inputBox, { borderColor: colors.border, color: colors.text }]}
-          />
-          <View style={{ flexDirection: 'row', gap: 6, marginVertical: 8, flexWrap: 'wrap' }}>
-            <TouchableOpacity
-              onPress={() => setVal('https://lilycc-api.onrender.com')}
-              style={{
-                backgroundColor: colors.cardAlt,
-                paddingHorizontal: 8,
-                paddingVertical: 5,
-                borderRadius: 6,
-                borderWidth: 1,
-                borderColor: colors.primary,
-              }}
-            >
-              <Text style={{ fontSize: 11, fontWeight: '700', color: colors.primary }}>
-                ☁️ 24/7 Cloud Server (Render)
-              </Text>
-            </TouchableOpacity>
-            <TouchableOpacity
-              onPress={() => setVal('http://192.168.200.194:3000')}
-              style={{
-                backgroundColor: colors.cardAlt,
-                paddingHorizontal: 8,
-                paddingVertical: 5,
-                borderRadius: 6,
-                borderWidth: 1,
-                borderColor: colors.border,
-              }}
-            >
-              <Text style={{ fontSize: 11, fontWeight: '700', color: colors.text }}>
-                🏠 Local Wi-Fi (Dev)
-              </Text>
-            </TouchableOpacity>
-          </View>
-          <View style={{ flexDirection: 'row', gap: 8, marginTop: 4 }}>
-            <TouchableOpacity onPress={() => setVisible(false)} style={[styles.modalBtn, { backgroundColor: colors.cardAlt }]}>
-              <Text style={{ color: colors.text, fontWeight: '700' }}>{lang === 'bn' ? 'বাতিল' : 'Cancel'}</Text>
-            </TouchableOpacity>
-            <TouchableOpacity onPress={onSave} style={[styles.modalBtn, { backgroundColor: colors.primary }]}>
-              <Text style={{ color: '#fff', fontWeight: '800' }}>{lang === 'bn' ? 'সংরক্ষণ' : 'Save'}</Text>
-            </TouchableOpacity>
-          </View>
-        </View>
-      </View>
-    </Modal>
-  );
 }
 
 const SummaryCard: React.FC<{

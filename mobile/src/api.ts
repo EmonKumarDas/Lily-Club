@@ -42,10 +42,6 @@ export class ApiError extends Error {
 }
 
 export async function getServerUrl(): Promise<string> {
-  const saved = await AsyncStorage.getItem(KEY_SERVER_URL);
-  if (saved) {
-    return saved.replace(/\/+$/, '');
-  }
   return DEFAULT_SERVER_URL.replace(/\/+$/, '');
 }
 
