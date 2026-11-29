@@ -166,8 +166,26 @@ export async function syncUserToFirebaseAuth(user: {
   }
 }
 
+function isDemoRecord(data: Record<string, any> | undefined | null): boolean {
+  if (!data) return false;
+  if (
+    data.is_demo === 1 ||
+    data.is_demo === true ||
+    data.is_demo === '1' ||
+    data.is_demo === 'true'
+  ) {
+    return true;
+  }
+  for (const field of ['name', 'notes', 'note']) {
+    if (typeof data[field] === 'string' && data[field].includes('[DEMO]')) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /**
- * Permanently removes all demo records (`is_demo = 1` / `is_demo = true`)
+ * Permanently removes all demo records (`is_demo = 1` / `is_demo = true` / `[DEMO]`)
  * from both SQLite and Cloud Firestore so deleted demo data never returns.
  */
 export async function purgeDemoDataFromSqliteAndFirestore(
@@ -175,14 +193,25 @@ export async function purgeDemoDataFromSqliteAndFirestore(
 ): Promise<{ sqliteDeleted: number; firestoreDeleted: number }> {
   let sqliteDeleted = 0;
   try {
-    const tables = ['payments', 'expenses', 'bookings', 'customers', 'halls'];
-    for (const table of tables) {
-      try {
-        const res = sqliteDb.prepare(`DELETE FROM ${table} WHERE is_demo = 1`).run();
-        sqliteDeleted += Number(res?.changes || 0);
-      } catch {
-        // Ignore if table or column does not exist
+    sqliteDb.exec('PRAGMA foreign_keys = OFF');
+    try {
+      const queries = [
+        "DELETE FROM payments WHERE is_demo = 1 OR COALESCE(note, '') LIKE '%[DEMO]%'",
+        "DELETE FROM expenses WHERE is_demo = 1 OR COALESCE(note, '') LIKE '%[DEMO]%'",
+        "DELETE FROM bookings WHERE is_demo = 1 OR COALESCE(notes, '') LIKE '%[DEMO]%'",
+        "DELETE FROM customers WHERE is_demo = 1 OR COALESCE(name, '') LIKE '%[DEMO]%'",
+        "DELETE FROM halls WHERE is_demo = 1 OR COALESCE(name, '') LIKE '%[DEMO]%'",
+      ];
+      for (const sql of queries) {
+        try {
+          const res = sqliteDb.prepare(sql).run();
+          sqliteDeleted += Number(res?.changes || 0);
+        } catch {
+          // Ignore if table or column does not exist
+        }
       }
+    } finally {
+      sqliteDb.exec('PRAGMA foreign_keys = ON');
     }
   } catch (err: any) {
     console.warn('[Demo Purge] SQLite purge error:', err?.message);
@@ -194,28 +223,27 @@ export async function purgeDemoDataFromSqliteAndFirestore(
     const dbRef = adminDb;
     const collections = ['payments', 'expenses', 'bookings', 'customers', 'halls'];
     for (const col of collections) {
-      for (const val of [1, true] as const) {
-        try {
-          const snap = await dbRef.collection(col).where('is_demo', '==', val).get();
-          if (snap.empty) continue;
-          let batch = dbRef.batch();
-          let count = 0;
-          for (const docSnap of snap.docs) {
-            batch.delete(docSnap.ref);
-            if (col === 'bookings') {
-              batch.delete(dbRef.collection('booking_financials').doc(docSnap.id));
-            }
-            count++;
-            firestoreDeleted++;
-            if (count % 400 === 0) {
-              await batch.commit();
-              batch = dbRef.batch();
-            }
+      try {
+        const snap = await dbRef.collection(col).get();
+        if (snap.empty) continue;
+        let batch = dbRef.batch();
+        let count = 0;
+        for (const docSnap of snap.docs) {
+          if (!isDemoRecord(docSnap.data())) continue;
+          batch.delete(docSnap.ref);
+          if (col === 'bookings') {
+            batch.delete(dbRef.collection('booking_financials').doc(docSnap.id));
           }
-          if (count % 400 !== 0) await batch.commit();
-        } catch (err: any) {
-          console.warn(`[Demo Purge] Firestore ${col} error:`, err?.message);
+          count++;
+          firestoreDeleted++;
+          if (count % 400 === 0) {
+            await batch.commit();
+            batch = dbRef.batch();
+          }
         }
+        if (count % 400 !== 0) await batch.commit();
+      } catch (err: any) {
+        console.warn(`[Demo Purge] Firestore ${col} error:`, err?.message);
       }
     }
   }
@@ -331,21 +359,21 @@ export async function syncAllSqliteToFirestore(
     );
 
     // 4. Halls (never sync demo rows)
-    const halls = sqliteDb.prepare('SELECT * FROM halls WHERE COALESCE(is_demo, 0) = 0').all() as any[];
+    const halls = sqliteDb.prepare("SELECT * FROM halls WHERE COALESCE(is_demo, 0) = 0 AND COALESCE(name, '') NOT LIKE '%[DEMO]%'").all() as any[];
     synced.halls = await writeDocs(
       'halls',
       halls.map((h) => ({ id: String(h.id), data: { ...h, is_deleted: Boolean(h.is_deleted) } }))
     );
 
     // 5. Customers (sensitive fields stay encrypted/masked as stored in SQLite; never sync demo rows)
-    const customers = sqliteDb.prepare('SELECT * FROM customers WHERE COALESCE(is_demo, 0) = 0').all() as any[];
+    const customers = sqliteDb.prepare("SELECT * FROM customers WHERE COALESCE(is_demo, 0) = 0 AND COALESCE(name, '') NOT LIKE '%[DEMO]%'").all() as any[];
     synced.customers = await writeDocs(
       'customers',
       customers.map((c) => ({ id: String(c.id), data: { ...c, is_deleted: Boolean(c.is_deleted) } }))
     );
 
     // 6. Bookings (operational fields ONLY) + Booking Financials (Manager/Owner only; never sync demo rows)
-    const bookings = sqliteDb.prepare('SELECT * FROM bookings WHERE COALESCE(is_demo, 0) = 0').all() as any[];
+    const bookings = sqliteDb.prepare("SELECT * FROM bookings WHERE COALESCE(is_demo, 0) = 0 AND COALESCE(notes, '') NOT LIKE '%[DEMO]%'").all() as any[];
     synced.bookings = await writeDocs(
       'bookings',
       bookings.map((b) => {
@@ -390,14 +418,14 @@ export async function syncAllSqliteToFirestore(
     );
 
     // 7. Payments (Manager/Owner only; never sync demo rows)
-    const payments = sqliteDb.prepare('SELECT * FROM payments WHERE COALESCE(is_demo, 0) = 0').all() as any[];
+    const payments = sqliteDb.prepare("SELECT * FROM payments WHERE COALESCE(is_demo, 0) = 0 AND COALESCE(note, '') NOT LIKE '%[DEMO]%'").all() as any[];
     synced.payments = await writeDocs(
       'payments',
       payments.map((p) => ({ id: String(p.id), data: p }))
     );
 
     // 8. Expenses (Manager/Owner read; Staff create only when allow_staff_costs == true; never sync demo rows)
-    const expenses = sqliteDb.prepare('SELECT * FROM expenses WHERE COALESCE(is_demo, 0) = 0').all() as any[];
+    const expenses = sqliteDb.prepare("SELECT * FROM expenses WHERE COALESCE(is_demo, 0) = 0 AND COALESCE(note, '') NOT LIKE '%[DEMO]%'").all() as any[];
     synced.expenses = await writeDocs(
       'expenses',
       expenses.map((e) => ({
@@ -489,13 +517,13 @@ export async function hydrateSqliteFromFirestore(sqliteDb: any): Promise<{ resto
     const members = await readDocs('memberships');
     restored.room_members = upsertTable('room_members', members.map((m) => m.data));
 
-    const halls = await readDocs('halls');
+    const halls = (await readDocs('halls')).filter((h) => !isDemoRecord(h.data));
     restored.halls = upsertTable('halls', halls.map((h) => h.data));
 
-    const customers = await readDocs('customers');
+    const customers = (await readDocs('customers')).filter((c) => !isDemoRecord(c.data));
     restored.customers = upsertTable('customers', customers.map((c) => c.data));
 
-    const bookings = await readDocs('bookings');
+    const bookings = (await readDocs('bookings')).filter((b) => !isDemoRecord(b.data));
     const financials = await readDocs('booking_financials');
     const finMap = new Map(financials.map((f) => [f.id, f.data]));
     restored.bookings = upsertTable(
@@ -503,10 +531,10 @@ export async function hydrateSqliteFromFirestore(sqliteDb: any): Promise<{ resto
       bookings.map((b) => ({ ...b.data, ...(finMap.get(b.id) || {}) }))
     );
 
-    const payments = await readDocs('payments');
+    const payments = (await readDocs('payments')).filter((p) => !isDemoRecord(p.data));
     restored.payments = upsertTable('payments', payments.map((p) => p.data));
 
-    const expenses = await readDocs('expenses');
+    const expenses = (await readDocs('expenses')).filter((e) => !isDemoRecord(e.data));
     restored.expenses = upsertTable('expenses', expenses.map((e) => e.data));
 
     const invites = await readDocs('member_invites');

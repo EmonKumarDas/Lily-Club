@@ -165,6 +165,7 @@ app.get('/api/health', (_req: Request, res: Response) => {
     environment: liveCfg.APP_ENV,
     firebaseProjectId: getFirebaseProjectId(),
     firebaseEnabled: isFirestoreEnabled(),
+    serverRevision: '2026-11-29-no-demo-v2',
     minSupportedVersion: liveCfg.APP_MIN_SUPPORTED_VERSION,
     latestVersion: liveCfg.APP_LATEST_VERSION,
     timestamp: Date.now(),
@@ -202,7 +203,8 @@ if (!process.env.NODE_TEST_CONTEXT && !process.argv.includes('--test')) {
     console.log(`[LilyCC Server] Running in ${config.APP_ENV} mode on port ${config.PORT} (0.0.0.0)`);
     console.log(`[LilyCC Server] Public App URL: ${config.PUBLIC_APP_URL}`);
     ensureMemberAuthTables();
-    void hydrateSqliteFromFirestore(getDb())
+    void purgeDemoDataFromSqliteAndFirestore(getDb())
+      .then(() => hydrateSqliteFromFirestore(getDb()))
       .then(() => purgeDemoDataFromSqliteAndFirestore(getDb()))
       .then(() => syncAllSqliteToFirestore(getDb()));
   });
