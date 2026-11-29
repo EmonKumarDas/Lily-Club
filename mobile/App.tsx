@@ -1495,66 +1495,44 @@ export default function App() {
         barStyle={themeMode === 'dark' ? 'light-content' : 'dark-content'}
       />
 
-        {/* Well-Formatted Header with iPhone Back Button */}
-        <View style={[styles.header, { backgroundColor: colors.headerBg, borderBottomColor: colors.border }]}>
-          <View style={styles.headerBrand}>
-            <TouchableOpacity
-              onPress={goBackTab}
-              hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-              style={[styles.backIconBtn, { backgroundColor: colors.cardAlt, borderColor: colors.border }]}
-            >
-              <Ionicons name="chevron-back" size={20} color={colors.text} />
-            </TouchableOpacity>
-            <TouchableOpacity onPress={openRoomSelector} style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1 }}>
+        {/* Clean Header matching reference UI */}
+        <View style={[styles.header, { backgroundColor: colors.card, borderBottomColor: colors.border }]}>
+          <TouchableOpacity onPress={openRoomSelector} style={styles.headerBrand}>
+            <View style={{ width: 38, height: 38, borderRadius: 10, backgroundColor: colors.bg, borderWidth: 1, borderColor: colors.border, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}>
               <Image
                 source={activeRoom?.logo ? { uri: activeRoom.logo } : require('./assets/logo.png')}
-                style={[
-                  styles.headerLogo,
-                  {
-                    width: Math.round(46 * Number(activeRoom?.logo_scale || 1)),
-                    height: Math.round(46 * Number(activeRoom?.logo_scale || 1)),
-                  },
-                ]}
+                style={{ width: 32, height: 32 }}
                 resizeMode="contain"
               />
-              <View style={{ flex: 1 }}>
-                <Text style={[styles.headerTitle, { color: colors.text }]} numberOfLines={1}>
-                  {activeRoom.name}
-                </Text>
-                <Text style={{ fontSize: 10, fontWeight: '700', color: colors.primary }} numberOfLines={1}>
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={[styles.headerTitle, { color: colors.text }]} numberOfLines={1}>
+                {activeRoom.name}
+              </Text>
+              <View style={{ alignSelf: 'flex-start', backgroundColor: themeMode === 'dark' ? colors.bg : '#EEF2F6', paddingHorizontal: 7, paddingVertical: 2, borderRadius: 6, marginTop: 2 }}>
+                <Text style={{ fontSize: 9.5, fontWeight: '800', color: colors.textMuted }} numberOfLines={1}>
                   {activeRole}
                 </Text>
               </View>
-            </TouchableOpacity>
-          </View>
+            </View>
+          </TouchableOpacity>
 
           <View style={styles.headerActions}>
             <TouchableOpacity
               onPress={() => setLanguageAndSave(lang, setLang)}
               hitSlop={{ top: 8, bottom: 8, left: 6, right: 6 }}
-              style={[styles.hdrBtn, { backgroundColor: colors.cardAlt, borderColor: colors.border }]}
+              style={[styles.hdrBtn, { backgroundColor: colors.bg, borderColor: colors.border, borderRadius: 18, paddingHorizontal: 11 }]}
             >
-              <Text style={{ color: colors.primary, fontWeight: '800', fontSize: 12 }}>
+              <Text style={{ color: colors.text, fontWeight: '800', fontSize: 11.5 }}>
                 {lang === 'bn' ? 'EN' : 'বাং'}
               </Text>
             </TouchableOpacity>
             <TouchableOpacity
-              onPress={toggleThemeMode}
-              hitSlop={{ top: 8, bottom: 8, left: 6, right: 6 }}
-              style={[styles.hdrBtn, { backgroundColor: colors.cardAlt, borderColor: colors.border }]}
-            >
-              <Ionicons
-                name={themeMode === 'dark' ? 'sunny' : 'moon'}
-                size={16}
-                color={colors.primary}
-              />
-            </TouchableOpacity>
-            <TouchableOpacity
               onPress={openProfileModal}
               hitSlop={{ top: 8, bottom: 8, left: 6, right: 6 }}
-              style={[styles.hdrBtn, { backgroundColor: colors.primarySoft, borderColor: colors.primary }]}
+              style={{ width: 34, height: 34, borderRadius: 17, backgroundColor: colors.bg, borderWidth: 1, borderColor: colors.border, alignItems: 'center', justifyContent: 'center' }}
             >
-              <Ionicons name="person-circle-outline" size={18} color={colors.primary} />
+              <Ionicons name="person-circle-outline" size={20} color={colors.text} />
             </TouchableOpacity>
           </View>
         </View>
@@ -1596,79 +1574,96 @@ export default function App() {
           refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.primary} />}
         >
           {/* TAB 1: HOME DASHBOARD */}
-          {activeTab === 'home' && (
-            <View style={{ gap: 12 }}>
-              {/* Hero Greeting Banner */}
-              <View style={[styles.heroCard, { backgroundColor: colors.primary }]}>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.heroGreeting}>
-                    {lang === 'bn' ? `স্বাগতম, ${user.name}` : `Welcome, ${user.name}`}
-                  </Text>
-                  <Text style={styles.heroDate}>
-                    📅 {dashboard?.todayYMD ? formatDualDateFromYMD(dashboard.todayYMD, lang) : ''}
-                  </Text>
-                </View>
-                <Image
-                  source={activeRoom?.logo ? { uri: activeRoom.logo } : require('./assets/logo.png')}
-                  style={[
-                    styles.heroLogo,
-                    {
-                      width: Math.round(72 * Number(activeRoom?.logo_scale || 1)),
-                      height: Math.round(72 * Number(activeRoom?.logo_scale || 1)),
-                    },
-                  ]}
-                  resizeMode="contain"
-                />
-              </View>
+          {activeTab === 'home' && (() => {
+            const todayYMD = dashboard?.todayYMD || new Date().toISOString().slice(0, 10);
+            const todayBookings = bookings.filter((b) => b.event_date === todayYMD && b.status !== 'CANCELLED');
+            const todayDayBooked = todayBookings.some((b) => b.slot === 'DAY' || b.slot === 'FULL');
+            const todayNightBooked = todayBookings.some((b) => b.slot === 'NIGHT' || b.slot === 'FULL');
+            const todayFreeCount = (todayDayBooked ? 0 : 1) + (todayNightBooked ? 0 : 1);
+            const collectedVal = Number(periodReport?.collected ?? report?.collected ?? 0);
+            const revenueVal = Number(periodReport?.revenue ?? dashboard?.summaryCards?.thisMonthRevenue ?? 0);
+            const dueVal = Number(dashboard?.summaryCards?.totalDueAmount ?? periodReport?.due ?? 0);
+            const collectPct = revenueVal > 0 ? Math.min(100, Math.round((collectedVal / revenueVal) * 100)) : 0;
 
-              {/* Quick Actions: New Booking + Cost directly below (same width) */}
-              {canCreate && (
-                <View style={{ gap: 8, width: '100%' }}>
-                  <TouchableOpacity
-                    onPress={() => {
-                      setNewBookingPrefill({});
-                      setNewBookingOpen(true);
-                    }}
-                    style={[styles.primaryFullBtn, { backgroundColor: colors.primary, width: '100%' }]}
-                  >
-                    <Ionicons name="add-circle" size={18} color="#fff" />
-                    <Text style={styles.primaryFullBtnText}>
-                      {lang === 'bn' ? 'নতুন বুকিং' : 'New Booking'}
+            return (
+            <View style={{ gap: 14 }}>
+              {/* Dark Navy Hero Card */}
+              <View style={{ backgroundColor: '#06203B', borderRadius: 20, padding: 16, gap: 12 }}>
+                <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                  <Text style={{ color: '#94A3B8', fontSize: 11, fontWeight: '600', flex: 1 }} numberOfLines={1}>
+                    {dashboard?.todayYMD ? formatDualDateFromYMD(dashboard.todayYMD, lang) : ''}
+                  </Text>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, backgroundColor: 'rgba(16, 185, 129, 0.18)', paddingHorizontal: 9, paddingVertical: 4, borderRadius: 12 }}>
+                    <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: '#34D399' }} />
+                    <Text style={{ color: '#6EE7B7', fontSize: 10.5, fontWeight: '800' }}>
+                      {lang === 'bn'
+                        ? `আজ ${toBanglaDigits(todayFreeCount)}টি স্লট খালি`
+                        : `${todayFreeCount} Free Today`}
                     </Text>
-                  </TouchableOpacity>
+                  </View>
+                </View>
 
-                  {(activeRole === 'OWNER' ||
-                    activeRole === 'MANAGER' ||
-                    (activeRole === 'STAFF' && activeRoom?.allow_staff_costs === 1)) && (
+                <Text style={{ color: '#FFFFFF', fontSize: 22, fontWeight: '800' }}>
+                  {lang === 'bn' ? `স্বাগতম, ${user.name}` : `Welcome, ${user.name}`}
+                </Text>
+
+                {/* Day / Night Status Bar */}
+                <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', backgroundColor: 'rgba(255,255,255,0.08)', borderRadius: 12, paddingHorizontal: 12, paddingVertical: 9 }}>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                    <Ionicons name="sunny-outline" size={14} color={todayDayBooked ? '#94A3B8' : '#34D399'} />
+                    <Text style={{ color: todayDayBooked ? '#CBD5E1' : '#6EE7B7', fontSize: 12, fontWeight: '700' }}>
+                      {lang === 'bn'
+                        ? `দিন: ${todayDayBooked ? 'বুকড' : 'খালি'}`
+                        : `Day: ${todayDayBooked ? 'Booked' : 'Free'}`}
+                    </Text>
+                  </View>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                    <Ionicons name="moon-outline" size={14} color={todayNightBooked ? '#94A3B8' : '#34D399'} />
+                    <Text style={{ color: todayNightBooked ? '#CBD5E1' : '#6EE7B7', fontSize: 12, fontWeight: '700' }}>
+                      {lang === 'bn'
+                        ? `রাত: ${todayNightBooked ? 'বুকড' : 'খালি'}`
+                        : `Night: ${todayNightBooked ? 'Booked' : 'Free'}`}
+                    </Text>
+                  </View>
+                </View>
+
+                {/* Side-by-side Action Buttons */}
+                {canCreate && (
+                  <View style={{ flexDirection: 'row', gap: 10 }}>
                     <TouchableOpacity
-                      onPress={() => setAddExpenseOpen(true)}
-                      style={[
-                        styles.primaryFullBtn,
-                        {
-                          backgroundColor: colors.card,
-                          borderWidth: 1.5,
-                          borderColor: colors.primary,
-                          width: '100%',
-                        },
-                      ]}
+                      onPress={() => {
+                        setNewBookingPrefill({});
+                        setNewBookingOpen(true);
+                      }}
+                      style={{ flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, backgroundColor: '#0A7B3E', paddingVertical: 12, borderRadius: 12 }}
                     >
-                      <Ionicons name="wallet-outline" size={18} color={colors.primary} />
-                      <Text style={[styles.primaryFullBtnText, { color: colors.primary }]}>
-                        {lang === 'bn' ? 'খরচ' : 'Cost'}
+                      <Ionicons name="add-circle-outline" size={18} color="#fff" />
+                      <Text style={{ color: '#fff', fontWeight: '800', fontSize: 13 }}>
+                        {lang === 'bn' ? 'নতুন বুকিং' : 'New Booking'}
                       </Text>
                     </TouchableOpacity>
-                  )}
-                </View>
-              )}
 
-              {/* Summary Grid (2 columns, zero overflow) */}
+                    {(activeRole === 'OWNER' ||
+                      activeRole === 'MANAGER' ||
+                      (activeRole === 'STAFF' && activeRoom?.allow_staff_costs === 1)) && (
+                      <TouchableOpacity
+                        onPress={() => setAddExpenseOpen(true)}
+                        style={{ flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, backgroundColor: '#163452', paddingVertical: 12, borderRadius: 12, borderWidth: 1, borderColor: 'rgba(255,255,255,0.12)' }}
+                      >
+                        <Ionicons name="wallet-outline" size={17} color="#E2E8F0" />
+                        <Text style={{ color: '#E2E8F0', fontWeight: '800', fontSize: 13 }}>
+                          {lang === 'bn' ? 'খরচ যোগ' : 'Add Cost'}
+                        </Text>
+                      </TouchableOpacity>
+                    )}
+                  </View>
+                )}
+              </View>
+
+              {/* 2x2 Summary Grid */}
               {dashboard && (
                 <View style={styles.grid2}>
-                  <SummaryCard
-                    title={lang === 'bn' ? 'আজকের অনুষ্ঠান' : "Today's Events"}
-                    value={String(dashboard.summaryCards.todaysEventsCount)}
-                    color={colors.primary}
-                    colors={colors}
+                  <TouchableOpacity
                     onPress={() => {
                       const today = dashboard.todayYMD || new Date().toISOString().slice(0, 10);
                       setBookingsDateFrom(today);
@@ -1677,12 +1672,27 @@ export default function App() {
                       setBookingsVisibleCount(5);
                       setActiveTab('bookings');
                     }}
-                  />
-                  <SummaryCard
-                    title={lang === 'bn' ? 'আগামী ৭ দিন' : 'Next 7 Days'}
-                    value={String(dashboard.summaryCards.upcomingWeekCount)}
-                    color={colors.gold}
-                    colors={colors}
+                    style={[styles.homeStatCard, { width: summaryCardWidth, backgroundColor: colors.card, borderColor: colors.border }]}
+                  >
+                    <View style={styles.homeStatTop}>
+                      <Text style={{ fontSize: 11.5, fontWeight: '700', color: colors.textMuted, flex: 1 }} numberOfLines={1}>
+                        {lang === 'bn' ? 'আজকের অনুষ্ঠান' : "Today's Events"}
+                      </Text>
+                      <View style={[styles.homeStatIcon, { backgroundColor: '#DCFCE7' }]}>
+                        <Ionicons name="calendar-outline" size={15} color="#0A7B3E" />
+                      </View>
+                    </View>
+                    <View style={styles.homeStatBottom}>
+                      <Text style={{ fontSize: 22, fontWeight: '800', color: colors.text }}>
+                        {lang === 'bn' ? toBanglaDigits(dashboard.summaryCards.todaysEventsCount) : dashboard.summaryCards.todaysEventsCount}
+                      </Text>
+                      <Text style={{ fontSize: 11, fontWeight: '700', color: '#0A7B3E' }}>
+                        {lang === 'bn' ? 'দিন ও রাত' : 'Day & Night'}
+                      </Text>
+                    </View>
+                  </TouchableOpacity>
+
+                  <TouchableOpacity
                     onPress={() => {
                       const today = dashboard.todayYMD || new Date().toISOString().slice(0, 10);
                       const [ty, tm, td] = today.split('-').map(Number);
@@ -1694,12 +1704,27 @@ export default function App() {
                       setBookingsVisibleCount(5);
                       setActiveTab('bookings');
                     }}
-                  />
-                  <SummaryCard
-                    title={lang === 'bn' ? 'অস্থায়ী বুকিং' : 'Tentative Holds'}
-                    value={String(dashboard.summaryCards.pendingTentativeCount)}
-                    color={colors.amber}
-                    colors={colors}
+                    style={[styles.homeStatCard, { width: summaryCardWidth, backgroundColor: colors.card, borderColor: colors.border }]}
+                  >
+                    <View style={styles.homeStatTop}>
+                      <Text style={{ fontSize: 11.5, fontWeight: '700', color: colors.textMuted, flex: 1 }} numberOfLines={1}>
+                        {lang === 'bn' ? 'আগামী ৭ দিন' : 'Next 7 Days'}
+                      </Text>
+                      <View style={[styles.homeStatIcon, { backgroundColor: colors.bg }]}>
+                        <Ionicons name="today-outline" size={15} color={colors.text} />
+                      </View>
+                    </View>
+                    <View style={styles.homeStatBottom}>
+                      <Text style={{ fontSize: 22, fontWeight: '800', color: colors.text }}>
+                        {lang === 'bn' ? toBanglaDigits(dashboard.summaryCards.upcomingWeekCount) : dashboard.summaryCards.upcomingWeekCount}
+                      </Text>
+                      <Text style={{ fontSize: 11, fontWeight: '700', color: colors.textMuted }}>
+                        {lang === 'bn' ? 'নিশ্চিত' : 'Confirmed'}
+                      </Text>
+                    </View>
+                  </TouchableOpacity>
+
+                  <TouchableOpacity
                     onPress={() => {
                       setBookingsDateFrom('');
                       setBookingsDateTo('');
@@ -1707,134 +1732,189 @@ export default function App() {
                       setBookingsVisibleCount(5);
                       setActiveTab('bookings');
                     }}
-                  />
-                  <SummaryCard
-                    title={lang === 'bn' ? 'খালি স্লট (দিন/রাত)' : 'Free Slots (D/N)'}
-                    value={`${dashboard.summaryCards.freeDaySlotsThisMonth}/${dashboard.summaryCards.freeNightSlotsThisMonth}`}
-                    color={colors.primary}
-                    colors={colors}
-                    onPress={() => setActiveTab('calendar')}
-                  />
-                  {!dashboard.hideMoney && (
-                    <>
-                      {/* Calendar Date Range Selector (Default = Running Month) */}
-                      <View style={{ width: '100%', gap: 6, marginTop: 4 }}>
-                        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-                          <Text style={{ fontSize: 11.5, fontWeight: '800', color: colors.textMuted }}>
-                            📅 {lang === 'bn' ? 'ক্যালেন্ডার থেকে তারিখ নির্বাচন' : 'Select Date Range (Calendar)'}
-                          </Text>
-                          <TouchableOpacity
-                            onPress={() => {
-                              const todayYMD = dashboard?.todayYMD || new Date().toISOString().slice(0, 10);
-                              const y = parseInt(todayYMD.slice(0, 4), 10);
-                              const m = parseInt(todayYMD.slice(5, 7), 10);
-                              const lastDay = new Date(y, m, 0).getDate();
-                              const ym = todayYMD.slice(0, 7);
-                              setCustomFrom(`${ym}-01`);
-                              setCustomTo(`${ym}-${String(lastDay).padStart(2, '0')}`);
-                            }}
-                            style={{
-                              paddingHorizontal: 8,
-                              paddingVertical: 3,
-                              borderRadius: 12,
-                              backgroundColor: colors.primarySoft,
-                            }}
-                          >
-                            <Text style={{ fontSize: 10.5, fontWeight: '800', color: colors.primary }}>
-                              {lang === 'bn' ? 'চলতি মাস' : 'Current Month'}
-                            </Text>
-                          </TouchableOpacity>
-                        </View>
-                        <View style={{ flexDirection: 'row', gap: 6, alignItems: 'center' }}>
-                          <TouchableOpacity
-                            onPress={() => setDatePickerTarget('FROM')}
-                            style={[styles.searchBox, { backgroundColor: colors.card, borderColor: colors.primary, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 9 }]}
-                          >
-                            <View style={{ flex: 1 }}>
-                              <Text style={{ fontSize: 9.5, fontWeight: '700', color: colors.textMuted }}>
-                                {lang === 'bn' ? 'শুরুর তারিখ' : 'From Date'}
-                              </Text>
-                              <Text style={{ fontSize: 12, fontWeight: '800', color: colors.text }} numberOfLines={1}>
-                                {customFrom
-                                  ? (() => {
-                                      const [y, m, d] = customFrom.split('-').map(Number);
-                                      return lang === 'bn'
-                                        ? `${toBanglaDigits(d)} ${EN_MONTHS_BN[m - 1]} ${toBanglaDigits(y)}`
-                                        : `${d} ${EN_MONTHS[m - 1].slice(0, 3)} ${y}`;
-                                    })()
-                                  : 'Select'}
-                              </Text>
-                            </View>
-                            <Ionicons name="calendar-outline" size={16} color={colors.primary} />
-                          </TouchableOpacity>
-
-                          <Text style={{ color: colors.textMuted, fontWeight: '800' }}>→</Text>
-
-                          <TouchableOpacity
-                            onPress={() => setDatePickerTarget('TO')}
-                            style={[styles.searchBox, { backgroundColor: colors.card, borderColor: colors.primary, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 9 }]}
-                          >
-                            <View style={{ flex: 1 }}>
-                              <Text style={{ fontSize: 9.5, fontWeight: '700', color: colors.textMuted }}>
-                                {lang === 'bn' ? 'শেষ তারিখ' : 'To Date'}
-                              </Text>
-                              <Text style={{ fontSize: 12, fontWeight: '800', color: colors.text }} numberOfLines={1}>
-                                {customTo
-                                  ? (() => {
-                                      const [y, m, d] = customTo.split('-').map(Number);
-                                      return lang === 'bn'
-                                        ? `${toBanglaDigits(d)} ${EN_MONTHS_BN[m - 1]} ${toBanglaDigits(y)}`
-                                        : `${d} ${EN_MONTHS[m - 1].slice(0, 3)} ${y}`;
-                                    })()
-                                  : 'Select'}
-                              </Text>
-                            </View>
-                            <Ionicons name="calendar-outline" size={16} color={colors.primary} />
-                          </TouchableOpacity>
-                        </View>
+                    style={[styles.homeStatCard, { width: summaryCardWidth, backgroundColor: colors.card, borderColor: colors.border }]}
+                  >
+                    <View style={styles.homeStatTop}>
+                      <Text style={{ fontSize: 11.5, fontWeight: '700', color: colors.textMuted, flex: 1 }} numberOfLines={1}>
+                        {lang === 'bn' ? 'অস্থায়ী বুকিং' : 'Tentative'}
+                      </Text>
+                      <View style={[styles.homeStatIcon, { backgroundColor: colors.bg }]}>
+                        <Ionicons name="hourglass-outline" size={15} color={colors.text} />
                       </View>
+                    </View>
+                    <View style={styles.homeStatBottom}>
+                      <Text style={{ fontSize: 22, fontWeight: '800', color: colors.text }}>
+                        {lang === 'bn' ? toBanglaDigits(dashboard.summaryCards.pendingTentativeCount) : dashboard.summaryCards.pendingTentativeCount}
+                      </Text>
+                      <Text style={{ fontSize: 11, fontWeight: '700', color: colors.textMuted }}>
+                        {lang === 'bn' ? 'অপেক্ষমাণ' : 'Pending'}
+                      </Text>
+                    </View>
+                  </TouchableOpacity>
 
-                      <SummaryCard
-                        title={lang === 'bn' ? 'আয় (সংগৃহীত)' : 'Income (Collected)'}
-                        value={formatCurrency(periodReport?.collected ?? report?.collected ?? 0, lang)}
-                        color={colors.primary}
-                        colors={colors}
-                        onPress={() => setIncomeModalOpen(true)}
-                      />
-                      <SummaryCard
-                        title={lang === 'bn' ? 'মোট রাজস্ব' : 'Revenue'}
-                        value={formatCurrency(periodReport?.revenue ?? dashboard.summaryCards.thisMonthRevenue ?? 0, lang)}
-                        color={colors.gold}
-                        colors={colors}
-                        onPress={() => setRevenueModalOpen(true)}
-                      />
-                      <SummaryCard
-                        title={lang === 'bn' ? 'মোট বকেয়া (Dues)' : 'Total Dues'}
-                        value={formatCurrency(dashboard.summaryCards.totalDueAmount ?? periodReport?.due ?? 0, lang)}
-                        color={colors.crimson}
-                        colors={colors}
-                        onPress={() => setDuesModalOpen(true)}
-                      />
-                    </>
-                  )}
+                  <TouchableOpacity
+                    onPress={() => setActiveTab('calendar')}
+                    style={[styles.homeStatCard, { width: summaryCardWidth, backgroundColor: colors.card, borderColor: colors.border }]}
+                  >
+                    <View style={styles.homeStatTop}>
+                      <Text style={{ fontSize: 11.5, fontWeight: '700', color: colors.textMuted, flex: 1 }} numberOfLines={1}>
+                        {lang === 'bn' ? 'খালি স্লট (দিন/রাত)' : 'Free Slots (D/N)'}
+                      </Text>
+                      <View style={[styles.homeStatIcon, { backgroundColor: '#DCFCE7' }]}>
+                        <Ionicons name="sunny-outline" size={15} color="#0A7B3E" />
+                      </View>
+                    </View>
+                    <View style={styles.homeStatBottom}>
+                      <Text style={{ fontSize: 22, fontWeight: '800', color: '#0A7B3E' }}>
+                        {dashboard.summaryCards.freeDaySlotsThisMonth}/{dashboard.summaryCards.freeNightSlotsThisMonth}
+                      </Text>
+                      <Text style={{ fontSize: 11, fontWeight: '700', color: '#0A7B3E' }}>
+                        {lang === 'bn' ? 'মাসিক খালি' : 'Monthly'}
+                      </Text>
+                    </View>
+                  </TouchableOpacity>
+                </View>
+              )}
+
+              {/* Financial Summary Card */}
+              {dashboard && !dashboard.hideMoney && (
+                <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border, padding: 16, gap: 12 }]}>
+                  <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7 }}>
+                      <Ionicons name="stats-chart-outline" size={17} color="#06203B" />
+                      <Text style={{ fontSize: 15, fontWeight: '800', color: colors.text }}>
+                        {lang === 'bn' ? 'আর্থিক সারসংক্ষেপ' : 'Financial Summary'}
+                      </Text>
+                    </View>
+                    <TouchableOpacity
+                      onPress={() => {
+                        const ymd = dashboard?.todayYMD || new Date().toISOString().slice(0, 10);
+                        const y = parseInt(ymd.slice(0, 4), 10);
+                        const m = parseInt(ymd.slice(5, 7), 10);
+                        const lastDay = new Date(y, m, 0).getDate();
+                        const ym = ymd.slice(0, 7);
+                        setCustomFrom(`${ym}-01`);
+                        setCustomTo(`${ym}-${String(lastDay).padStart(2, '0')}`);
+                      }}
+                      style={{ backgroundColor: colors.bg, borderColor: colors.border, borderWidth: 1, paddingHorizontal: 10, paddingVertical: 4, borderRadius: 10 }}
+                    >
+                      <Text style={{ fontSize: 11, fontWeight: '700', color: colors.text }}>
+                        {lang === 'bn' ? 'চলতি মাস' : 'This Month'}
+                      </Text>
+                    </TouchableOpacity>
+                  </View>
+
+                  {/* Date Range Row */}
+                  <View style={{ flexDirection: 'row', gap: 6, alignItems: 'center' }}>
+                    <TouchableOpacity
+                      onPress={() => setDatePickerTarget('FROM')}
+                      style={{ flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', backgroundColor: colors.bg, borderColor: colors.border, borderWidth: 1, borderRadius: 10, paddingHorizontal: 10, paddingVertical: 8 }}
+                    >
+                      <Text style={{ fontSize: 11.5, fontWeight: '700', color: colors.text }} numberOfLines={1}>
+                        {customFrom
+                          ? (() => {
+                              const [y, m, d] = customFrom.split('-').map(Number);
+                              return lang === 'bn'
+                                ? `${toBanglaDigits(d)} ${EN_MONTHS_BN[m - 1]} ${toBanglaDigits(y)}`
+                                : `${d} ${EN_MONTHS[m - 1].slice(0, 3)} ${y}`;
+                            })()
+                          : 'Select'}
+                      </Text>
+                      <Ionicons name="calendar-outline" size={14} color={colors.textMuted} />
+                    </TouchableOpacity>
+
+                    <Text style={{ color: colors.textMuted, fontWeight: '800' }}>→</Text>
+
+                    <TouchableOpacity
+                      onPress={() => setDatePickerTarget('TO')}
+                      style={{ flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', backgroundColor: colors.bg, borderColor: colors.border, borderWidth: 1, borderRadius: 10, paddingHorizontal: 10, paddingVertical: 8 }}
+                    >
+                      <Text style={{ fontSize: 11.5, fontWeight: '700', color: colors.text }} numberOfLines={1}>
+                        {customTo
+                          ? (() => {
+                              const [y, m, d] = customTo.split('-').map(Number);
+                              return lang === 'bn'
+                                ? `${toBanglaDigits(d)} ${EN_MONTHS_BN[m - 1]} ${toBanglaDigits(y)}`
+                                : `${d} ${EN_MONTHS[m - 1].slice(0, 3)} ${y}`;
+                            })()
+                          : 'Select'}
+                      </Text>
+                      <Ionicons name="calendar-outline" size={14} color={colors.textMuted} />
+                    </TouchableOpacity>
+                  </View>
+
+                  {/* Collection Progress Bar */}
+                  <View style={{ gap: 5 }}>
+                    <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                      <Text style={{ fontSize: 11.5, fontWeight: '600', color: colors.textMuted }}>
+                        {lang === 'bn' ? 'সংগ্রহের হার' : 'Collection Rate'}
+                      </Text>
+                      <Text style={{ fontSize: 12, fontWeight: '800', color: '#0A7B3E' }}>
+                        {collectPct}%
+                      </Text>
+                    </View>
+                    <View style={{ height: 7, borderRadius: 4, backgroundColor: colors.bg, overflow: 'hidden' }}>
+                      <View style={{ width: `${collectPct}%`, height: '100%', backgroundColor: '#0A7B3E', borderRadius: 4 }} />
+                    </View>
+                  </View>
+
+                  {/* Income / Revenue / Dues Rows */}
+                  <View style={{ gap: 10, paddingTop: 4 }}>
+                    <TouchableOpacity onPress={() => setIncomeModalOpen(true)} style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                        <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: '#0A7B3E' }} />
+                        <Text style={{ fontSize: 13, fontWeight: '700', color: colors.text }}>
+                          {lang === 'bn' ? 'আয় (সংগৃহীত)' : 'Income (Collected)'}
+                        </Text>
+                      </View>
+                      <Text style={{ fontSize: 15, fontWeight: '800', color: '#0A7B3E' }}>
+                        {formatCurrency(collectedVal, lang)}
+                      </Text>
+                    </TouchableOpacity>
+
+                    <TouchableOpacity onPress={() => setRevenueModalOpen(true)} style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                        <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: '#06203B' }} />
+                        <Text style={{ fontSize: 13, fontWeight: '700', color: colors.text }}>
+                          {lang === 'bn' ? 'মোট রাজস্ব' : 'Total Revenue'}
+                        </Text>
+                      </View>
+                      <Text style={{ fontSize: 15, fontWeight: '800', color: colors.text }}>
+                        {formatCurrency(revenueVal, lang)}
+                      </Text>
+                    </TouchableOpacity>
+
+                    <TouchableOpacity onPress={() => setDuesModalOpen(true)} style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                        <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: '#DC2626' }} />
+                        <Text style={{ fontSize: 13, fontWeight: '700', color: colors.text }}>
+                          {lang === 'bn' ? 'মোট বকেয়া (Dues)' : 'Total Dues'}
+                        </Text>
+                      </View>
+                      <Text style={{ fontSize: 15, fontWeight: '800', color: '#DC2626' }}>
+                        {formatCurrency(dueVal, lang)}
+                      </Text>
+                    </TouchableOpacity>
+                  </View>
                 </View>
               )}
 
             </View>
-          )}
+            );
+          })()}
 
-          {/* TAB 2: SWIPEABLE CALENDAR (MONTH & YEAR SWIPE + RED BOOKED SLOTS + TOAST) */}
+          {/* TAB 2: SWIPEABLE CALENDAR */}
           {activeTab === 'calendar' && dashboard && (
             <View style={{ gap: 12 }}>
               <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-                <Text style={[styles.secHeading, { color: colors.text }]}>
-                  {lang === 'bn' ? 'ক্যালেন্ডার (বামে/ডানে সোয়াইপ করুন)' : 'Calendar (Swipe Left/Right)'}
+                <Text style={{ fontSize: 19, fontWeight: '800', color: colors.text }}>
+                  {lang === 'bn' ? 'বুকিং ক্যালেন্ডার' : 'Booking Calendar'}
                 </Text>
                 <TouchableOpacity
                   onPress={() => setCalSwipeMode((m) => (m === 'MONTH' ? 'YEAR' : 'MONTH'))}
-                  style={[styles.filterChip, { backgroundColor: colors.primarySoft, borderColor: colors.primary, paddingVertical: 4 }]}
+                  style={{ backgroundColor: colors.card, borderColor: colors.border, borderWidth: 1, paddingHorizontal: 10, paddingVertical: 5, borderRadius: 12 }}
                 >
-                  <Text style={{ color: colors.primary, fontSize: 10.5, fontWeight: '800' }}>
+                  <Text style={{ color: colors.textMuted, fontSize: 11, fontWeight: '700' }}>
                     {calSwipeMode === 'MONTH'
                       ? lang === 'bn' ? 'সোয়াইপ: মাস' : 'Swipe: Month'
                       : lang === 'bn' ? 'সোয়াইপ: বছর' : 'Swipe: Year'}
@@ -1843,38 +1923,38 @@ export default function App() {
               </View>
 
               {/* Month Name & Year Direct Picker Bar */}
-              <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 8 }]}>
-                <TouchableOpacity onPress={() => shiftCalMonth(-1)} style={[styles.hdrBtn, { borderColor: colors.border }]}>
-                  <Text style={{ color: colors.text, fontWeight: '800', fontSize: 14 }}>‹</Text>
+              <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 10, paddingHorizontal: 12 }]}>
+                <TouchableOpacity onPress={() => shiftCalMonth(-1)} style={{ width: 34, height: 34, borderRadius: 10, backgroundColor: colors.bg, alignItems: 'center', justifyContent: 'center' }}>
+                  <Ionicons name="chevron-back" size={18} color={colors.text} />
                 </TouchableOpacity>
 
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
                   <TouchableOpacity
                     onPress={() => setCalMonthPickerOpen(true)}
-                    style={[styles.filterChip, { backgroundColor: colors.primarySoft, borderColor: colors.primary, flexDirection: 'row', alignItems: 'center', gap: 4 }]}
+                    style={{ backgroundColor: colors.bg, borderColor: colors.border, borderWidth: 1, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 6, flexDirection: 'row', alignItems: 'center', gap: 4 }}
                   >
-                    <Text style={{ fontWeight: '800', fontSize: 13, color: colors.primary }}>
+                    <Text style={{ fontWeight: '800', fontSize: 13, color: colors.text }}>
                       {(() => {
                         const mIdx = Math.max(0, Math.min(11, Number(calMonthYM.split('-')[1]) - 1));
                         return lang === 'bn' ? EN_MONTHS_BN[mIdx] : EN_MONTHS[mIdx];
                       })()}
                     </Text>
-                    <Ionicons name="chevron-down" size={14} color={colors.primary} />
+                    <Ionicons name="chevron-down" size={13} color={colors.textMuted} />
                   </TouchableOpacity>
 
                   <TouchableOpacity
                     onPress={() => setCalYearPickerOpen(true)}
-                    style={[styles.filterChip, { backgroundColor: colors.goldSoft, borderColor: colors.gold, flexDirection: 'row', alignItems: 'center', gap: 4 }]}
+                    style={{ backgroundColor: colors.bg, borderColor: colors.border, borderWidth: 1, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 6, flexDirection: 'row', alignItems: 'center', gap: 4 }}
                   >
-                    <Text style={{ fontWeight: '800', fontSize: 13, color: colors.gold }}>
-                      {lang === 'bn' ? toBanglaDigits(calMonthYM.split('-')[0]) : calMonthYM.split('-')[0]}
+                    <Text style={{ fontWeight: '800', fontSize: 13, color: colors.text }}>
+                      {calMonthYM.split('-')[0]}
                     </Text>
-                    <Ionicons name="chevron-down" size={14} color={colors.gold} />
+                    <Ionicons name="chevron-down" size={13} color={colors.textMuted} />
                   </TouchableOpacity>
                 </View>
 
-                <TouchableOpacity onPress={() => shiftCalMonth(1)} style={[styles.hdrBtn, { borderColor: colors.border }]}>
-                  <Text style={{ color: colors.text, fontWeight: '800', fontSize: 14 }}>›</Text>
+                <TouchableOpacity onPress={() => shiftCalMonth(1)} style={{ width: 34, height: 34, borderRadius: 10, backgroundColor: colors.bg, alignItems: 'center', justifyContent: 'center' }}>
+                  <Ionicons name="chevron-forward" size={18} color={colors.text} />
                 </TouchableOpacity>
               </View>
 
@@ -1921,21 +2001,26 @@ export default function App() {
 
                 const slotOptions: Array<{
                   key: 'DAY' | 'NIGHT' | 'FULL';
-                  icon: string;
+                  iconName: string;
                   bn: string;
                   en: string;
+                  timeBn: string;
+                  timeEn: string;
                   bookedBy: any;
                 }> = [
-                    { key: 'DAY', icon: '☀️', bn: 'দিন (Day)', en: 'Day Shift', bookedBy: dayBooking },
-                    { key: 'NIGHT', icon: '🌙', bn: 'রাত (Night)', en: 'Night Shift', bookedBy: nightBooking },
-                    { key: 'FULL', icon: '☀️🌙', bn: 'দিন ও রাত (Full)', en: 'Full Day', bookedBy: fullBooking },
+                    { key: 'DAY', iconName: 'sunny-outline', bn: 'দিন (Day)', en: 'Day Shift', timeBn: 'সকাল ৯:০০ – বিকাল ৪:০০ • বুক করতে ট্যাপ করুন', timeEn: '9:00 AM – 4:00 PM • Tap to book', bookedBy: dayBooking },
+                    { key: 'NIGHT', iconName: 'moon-outline', bn: 'রাত (Night)', en: 'Night Shift', timeBn: 'বিকাল ৫:০০ – রাত ১১:৩০ • বুক করতে ট্যাপ করুন', timeEn: '5:00 PM – 11:30 PM • Tap to book', bookedBy: nightBooking },
+                    { key: 'FULL', iconName: 'partly-sunny-outline', bn: 'দিন ও রাত (Full)', en: 'Full Day', timeBn: 'সম্পূর্ণ দিন • বুক করতে ট্যাপ করুন', timeEn: 'Full Day • Tap to book', bookedBy: fullBooking },
                   ];
 
                 return (
-                  <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border, gap: 10 }]}>
-                    <Text style={{ fontWeight: '800', color: colors.text, fontSize: 14 }}>
-                      📅 {formatDualDateFromYMD(selectedCalDay, lang)}
-                    </Text>
+                  <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border, gap: 10, padding: 14 }]}>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7 }}>
+                      <Ionicons name="calendar-outline" size={16} color="#06203B" />
+                      <Text style={{ fontWeight: '800', color: colors.text, fontSize: 13.5 }}>
+                        {formatDualDateFromYMD(selectedCalDay, lang)}
+                      </Text>
+                    </View>
 
                     {/* Day / Night / Full Day Option Cards */}
                     <View style={{ gap: 8 }}>
@@ -1958,49 +2043,41 @@ export default function App() {
                                 setNewBookingOpen(true);
                               }
                             }}
-                            style={[
-                              styles.slotOptionCard,
-                              {
-                                backgroundColor: isBooked ? colors.crimsonSoft : colors.primarySoft,
-                                borderColor: isBooked ? colors.crimson : colors.primary,
-                              },
-                            ]}
+                            style={{
+                              flexDirection: 'row',
+                              alignItems: 'center',
+                              gap: 10,
+                              padding: 12,
+                              borderRadius: 14,
+                              backgroundColor: isBooked ? colors.crimsonSoft : colors.bg,
+                              borderWidth: 1,
+                              borderColor: isBooked ? colors.crimson + '44' : colors.border,
+                            }}
                           >
+                            <View style={{ width: 38, height: 38, borderRadius: 11, backgroundColor: colors.card, borderWidth: 1, borderColor: colors.border, alignItems: 'center', justifyContent: 'center' }}>
+                              <Ionicons name={opt.iconName as any} size={18} color={isBooked ? colors.crimson : colors.text} />
+                            </View>
                             <View style={{ flex: 1 }}>
-                              <Text
-                                style={{
-                                  fontWeight: '800',
-                                  fontSize: 13,
-                                  color: isBooked ? colors.crimson : colors.primary,
-                                }}
-                              >
-                                {opt.icon} {lang === 'bn' ? opt.bn : opt.en}
+                              <Text style={{ fontWeight: '800', fontSize: 13.5, color: colors.text }}>
+                                {lang === 'bn' ? opt.bn : opt.en}
                               </Text>
-                              <Text
-                                style={{
-                                  fontSize: 11,
-                                  fontWeight: '600',
-                                  color: isBooked ? colors.crimson : colors.textMuted,
-                                  marginTop: 2,
-                                }}
-                                numberOfLines={1}
-                              >
+                              <Text style={{ fontSize: 11, fontWeight: '600', color: isBooked ? colors.crimson : colors.textMuted, marginTop: 2 }} numberOfLines={1}>
                                 {isBooked
-                                  ? `${lang === 'bn' ? 'বুক করা আছে:' : 'Booked:'} ${opt.bookedBy.customer_name} (${opt.bookedBy.hall_name})`
+                                  ? `${lang === 'bn' ? 'বুক করা আছে:' : 'Booked:'} ${opt.bookedBy.customer_name}`
                                   : lang === 'bn'
-                                    ? 'খালি আছে — বুক করতে ট্যাপ করুন'
-                                    : 'Available — Tap to book'}
+                                    ? opt.timeBn
+                                    : opt.timeEn}
                               </Text>
                             </View>
                             <View
                               style={{
-                                paddingHorizontal: 8,
-                                paddingVertical: 4,
-                                borderRadius: 8,
-                                backgroundColor: isBooked ? '#DC2626' : colors.primary,
+                                paddingHorizontal: 10,
+                                paddingVertical: 5,
+                                borderRadius: 10,
+                                backgroundColor: isBooked ? '#FEE2E2' : '#DCFCE7',
                               }}
                             >
-                              <Text style={{ color: '#fff', fontSize: 10, fontWeight: '800' }}>
+                              <Text style={{ color: isBooked ? '#DC2626' : '#0A7B3E', fontSize: 11, fontWeight: '800' }}>
                                 {isBooked ? (lang === 'bn' ? 'বুকড' : 'Booked') : lang === 'bn' ? 'খালি' : 'Free'}
                               </Text>
                             </View>
@@ -2014,27 +2091,30 @@ export default function App() {
             </View>
           )}
 
-          {/* TAB 3: BOOKINGS (5 AT A TIME + LOAD MORE) */}
+          {/* TAB 3: BOOKINGS */}
           {activeTab === 'bookings' && (
-            <View style={{ gap: 10 }}>
+            <View style={{ gap: 12 }}>
               <View style={{ flexDirection: 'row', gap: 8 }}>
-                <TextInput
-                  value={bookingSearch}
-                  onChangeText={(txt) => {
-                    setBookingSearch(txt);
-                    setBookingsVisibleCount(5);
-                  }}
-                  placeholder={lang === 'bn' ? 'নাম, হল বা বুকিং নং খুঁজুন...' : 'Search customer, hall, ID...'}
-                  placeholderTextColor={colors.textMuted}
-                  style={[styles.searchBox, { backgroundColor: colors.card, borderColor: colors.border, color: colors.text }]}
-                />
+                <View style={[styles.searchBox, { backgroundColor: colors.card, borderColor: colors.border, flexDirection: 'row', alignItems: 'center', gap: 8 }]}>
+                  <Ionicons name="search-outline" size={17} color={colors.textMuted} />
+                  <TextInput
+                    value={bookingSearch}
+                    onChangeText={(txt) => {
+                      setBookingSearch(txt);
+                      setBookingsVisibleCount(5);
+                    }}
+                    placeholder={lang === 'bn' ? 'নাম বা বুকিং নং খুঁজুন...' : 'Search customer or ID...'}
+                    placeholderTextColor={colors.textMuted}
+                    style={{ flex: 1, color: colors.text, fontSize: 13.5, paddingVertical: 2 }}
+                  />
+                </View>
                 {canCreate && (
                   <TouchableOpacity
                     onPress={() => {
                       setNewBookingPrefill({});
                       setNewBookingOpen(true);
                     }}
-                    style={[styles.addSquareBtn, { backgroundColor: colors.primary }]}
+                    style={[styles.addSquareBtn, { backgroundColor: '#0A7B3E' }]}
                   >
                     <Ionicons name="add" size={24} color="#fff" />
                   </TouchableOpacity>
@@ -2042,25 +2122,32 @@ export default function App() {
               </View>
 
               <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
-                {(['', 'CONFIRMED', 'TENTATIVE', 'CANCELLED'] as const).map((st) => {
-                  const active = bookingStatusFilter === st;
+                {(
+                  [
+                    { key: '', bn: `সবগুলো (${toBanglaDigits(bookings.length)})`, en: `All (${bookings.length})` },
+                    { key: 'CONFIRMED', bn: 'নিশ্চিত', en: 'Confirmed' },
+                    { key: 'TENTATIVE', bn: 'অস্থায়ী', en: 'Tentative' },
+                    { key: 'CANCELLED', bn: 'বাতিল', en: 'Cancelled' },
+                  ] as const
+                ).map((st) => {
+                  const active = bookingStatusFilter === st.key;
                   return (
                     <TouchableOpacity
-                      key={st || 'ALL'}
+                      key={st.key || 'ALL'}
                       onPress={() => {
-                        setBookingStatusFilter(st);
+                        setBookingStatusFilter(st.key);
                         setBookingsVisibleCount(5);
                       }}
                       style={[
                         styles.filterChip,
                         {
-                          backgroundColor: active ? colors.primary : colors.card,
-                          borderColor: active ? colors.primary : colors.border,
+                          backgroundColor: active ? '#06203B' : colors.card,
+                          borderColor: active ? '#06203B' : colors.border,
                         },
                       ]}
                     >
-                      <Text style={{ color: active ? '#fff' : colors.text, fontWeight: '700', fontSize: 12 }}>
-                        {st || (lang === 'bn' ? 'সবগুলো' : 'All')}
+                      <Text style={{ color: active ? '#fff' : colors.textMuted, fontWeight: '800', fontSize: 12 }}>
+                        {lang === 'bn' ? st.bn : st.en}
                       </Text>
                     </TouchableOpacity>
                   );
@@ -2071,52 +2158,42 @@ export default function App() {
               <View style={{ flexDirection: 'row', gap: 6, alignItems: 'center' }}>
                 <TouchableOpacity
                   onPress={() => setDatePickerTarget('BOOKINGS_FROM')}
-                  style={[styles.searchBox, { backgroundColor: colors.card, borderColor: bookingsDateFrom ? colors.primary : colors.border, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 8 }]}
+                  style={{ flex: 1, backgroundColor: colors.card, borderColor: bookingsDateFrom ? colors.primary : colors.border, borderWidth: 1, borderRadius: 10, paddingHorizontal: 10, paddingVertical: 8, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}
                 >
-                  <View style={{ flex: 1 }}>
-                    <Text style={{ fontSize: 9, fontWeight: '700', color: colors.textMuted }}>
-                      {lang === 'bn' ? 'তারিখ হতে' : 'From Date'}
-                    </Text>
-                    <Text style={{ fontSize: 11.5, fontWeight: '800', color: colors.text }} numberOfLines={1}>
-                      {bookingsDateFrom
-                        ? (() => {
-                            const [y, m, d] = bookingsDateFrom.split('-').map(Number);
-                            return lang === 'bn'
-                              ? `${toBanglaDigits(d)} ${EN_MONTHS_BN[m - 1]} ${toBanglaDigits(y)}`
-                              : `${d} ${EN_MONTHS[m - 1].slice(0, 3)} ${y}`;
-                          })()
-                        : lang === 'bn'
-                        ? 'সব তারিখ'
-                        : 'All Dates'}
-                    </Text>
-                  </View>
-                  <Ionicons name="calendar-outline" size={15} color={colors.primary} />
+                  <Text style={{ fontSize: 11.5, fontWeight: '700', color: colors.text }} numberOfLines={1}>
+                    {bookingsDateFrom
+                      ? (() => {
+                          const [y, m, d] = bookingsDateFrom.split('-').map(Number);
+                          return lang === 'bn'
+                            ? `${toBanglaDigits(d)} ${EN_MONTHS_BN[m - 1]} ${toBanglaDigits(y)}`
+                            : `${d} ${EN_MONTHS[m - 1].slice(0, 3)} ${y}`;
+                        })()
+                      : lang === 'bn'
+                      ? 'শুরুর তারিখ'
+                      : 'From Date'}
+                  </Text>
+                  <Ionicons name="calendar-outline" size={14} color={colors.textMuted} />
                 </TouchableOpacity>
 
                 <Text style={{ color: colors.textMuted, fontWeight: '800' }}>→</Text>
 
                 <TouchableOpacity
                   onPress={() => setDatePickerTarget('BOOKINGS_TO')}
-                  style={[styles.searchBox, { backgroundColor: colors.card, borderColor: bookingsDateTo ? colors.primary : colors.border, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 8 }]}
+                  style={{ flex: 1, backgroundColor: colors.card, borderColor: bookingsDateTo ? colors.primary : colors.border, borderWidth: 1, borderRadius: 10, paddingHorizontal: 10, paddingVertical: 8, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}
                 >
-                  <View style={{ flex: 1 }}>
-                    <Text style={{ fontSize: 9, fontWeight: '700', color: colors.textMuted }}>
-                      {lang === 'bn' ? 'তারিখ পর্যন্ত' : 'To Date'}
-                    </Text>
-                    <Text style={{ fontSize: 11.5, fontWeight: '800', color: colors.text }} numberOfLines={1}>
-                      {bookingsDateTo
-                        ? (() => {
-                            const [y, m, d] = bookingsDateTo.split('-').map(Number);
-                            return lang === 'bn'
-                              ? `${toBanglaDigits(d)} ${EN_MONTHS_BN[m - 1]} ${toBanglaDigits(y)}`
-                              : `${d} ${EN_MONTHS[m - 1].slice(0, 3)} ${y}`;
-                          })()
-                        : lang === 'bn'
-                        ? 'সব তারিখ'
-                        : 'All Dates'}
-                    </Text>
-                  </View>
-                  <Ionicons name="calendar-outline" size={15} color={colors.primary} />
+                  <Text style={{ fontSize: 11.5, fontWeight: '700', color: colors.text }} numberOfLines={1}>
+                    {bookingsDateTo
+                      ? (() => {
+                          const [y, m, d] = bookingsDateTo.split('-').map(Number);
+                          return lang === 'bn'
+                            ? `${toBanglaDigits(d)} ${EN_MONTHS_BN[m - 1]} ${toBanglaDigits(y)}`
+                            : `${d} ${EN_MONTHS[m - 1].slice(0, 3)} ${y}`;
+                        })()
+                      : lang === 'bn'
+                      ? 'শেষ তারিখ'
+                      : 'To Date'}
+                  </Text>
+                  <Ionicons name="calendar-outline" size={14} color={colors.textMuted} />
                 </TouchableOpacity>
 
                 {(bookingsDateFrom || bookingsDateTo) && (
@@ -2126,58 +2203,102 @@ export default function App() {
                       setBookingsDateTo('');
                       setBookingsVisibleCount(5);
                     }}
-                    style={[styles.retryPill, { backgroundColor: colors.crimsonSoft, paddingVertical: 10 }]}
+                    style={{ backgroundColor: '#FEE2E2', paddingHorizontal: 10, paddingVertical: 8, borderRadius: 10 }}
                   >
-                    <Text style={{ color: colors.crimson, fontWeight: '800', fontSize: 11 }}>
+                    <Text style={{ color: '#DC2626', fontWeight: '800', fontSize: 11.5 }}>
                       {lang === 'bn' ? 'সব' : 'All'}
                     </Text>
                   </TouchableOpacity>
                 )}
               </View>
 
-              {filteredBookings.slice(0, bookingsVisibleCount).map((b) => (
+              {filteredBookings.slice(0, bookingsVisibleCount).map((b) => {
+                const isConfirmed = b.status === 'CONFIRMED';
+                const isTentative = b.status === 'TENTATIVE';
+                const badgeBg = isConfirmed ? '#DCFCE7' : isTentative ? '#FEF3C7' : '#FEE2E2';
+                const badgeFg = isConfirmed ? '#0A7B3E' : isTentative ? '#B45309' : '#DC2626';
+                const statusLabel = isConfirmed
+                  ? lang === 'bn' ? 'নিশ্চিত' : 'Confirmed'
+                  : isTentative
+                  ? lang === 'bn' ? 'অস্থায়ী' : 'Tentative'
+                  : lang === 'bn' ? 'বাতিল' : 'Cancelled';
+                const slotIcon = b.slot === 'DAY' ? 'sunny-outline' : b.slot === 'NIGHT' ? 'moon-outline' : 'partly-sunny-outline';
+                const slotLabel = b.slot === 'DAY'
+                  ? (lang === 'bn' ? 'দিন (Day)' : 'Day')
+                  : b.slot === 'NIGHT'
+                  ? (lang === 'bn' ? 'রাত (Night)' : 'Night')
+                  : (lang === 'bn' ? 'দিন ও রাত (Full)' : 'Full Day');
+
+                return (
                 <TouchableOpacity
                   key={b.id}
                   onPress={() => setDetailBookingId(b.id)}
-                  style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]}
+                  style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border, padding: 15, gap: 6 }]}
                 >
                   <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <Text style={{ fontWeight: '800', color: colors.primary, fontSize: 12 }}>
-                      {b.booking_number}
+                    <Text style={{ fontWeight: '700', color: colors.textMuted, fontSize: 11.5 }}>
+                      #{b.booking_number} • {formatDualDateFromYMD(b.event_date, lang)}
                     </Text>
-                    <Text
-                      style={{
-                        fontSize: 11,
-                        fontWeight: '800',
-                        color:
-                          b.status === 'CONFIRMED'
-                            ? colors.primary
-                            : b.status === 'TENTATIVE'
-                              ? colors.amber
-                              : colors.crimson,
-                      }}
-                    >
-                      {b.slot} • {b.status}
-                    </Text>
+                    <View style={{ backgroundColor: badgeBg, paddingHorizontal: 9, paddingVertical: 3, borderRadius: 10 }}>
+                      <Text style={{ fontSize: 11, fontWeight: '800', color: badgeFg }}>
+                        {statusLabel}
+                      </Text>
+                    </View>
                   </View>
-                  <Text style={{ fontWeight: '800', color: colors.text, fontSize: 15, marginTop: 2 }}>
+
+                  <Text style={{ fontWeight: '800', color: colors.text, fontSize: 16 }}>
                     {b.customer_name}
                   </Text>
-                  <Text style={{ fontSize: 12, color: colors.textMuted, marginTop: 2 }}>
-                    {b.hall_name} • {formatDualDateFromYMD(b.event_date, lang)}
-                  </Text>
+
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
+                    <Ionicons name={slotIcon as any} size={14} color={colors.textMuted} />
+                    <Text style={{ fontSize: 12, fontWeight: '600', color: colors.textMuted }}>
+                      {slotLabel}
+                    </Text>
+                  </View>
+
                   {canSeeMoney && b.total_amount !== undefined && (
-                    <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginTop: 6 }}>
-                      <Text style={{ fontSize: 12, fontWeight: '700', color: colors.text }}>
-                        {lang === 'bn' ? 'মোট:' : 'Total:'} {formatCurrency(b.total_amount, lang)}
-                      </Text>
-                      <Text style={{ fontSize: 12, fontWeight: '800', color: b.due_amount > 0 ? colors.crimson : colors.primary }}>
-                        {lang === 'bn' ? 'বাকী:' : 'Due:'} {formatCurrency(b.due_amount || 0, lang)}
-                      </Text>
+                    <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginTop: 6, paddingTop: 10, borderTopWidth: 1, borderTopColor: colors.border }}>
+                      {Number(b.due_amount || 0) === 0 ? (
+                        <View>
+                          <Text style={{ fontSize: 10.5, fontWeight: '700', color: colors.textMuted }}>
+                            {lang === 'bn' ? 'পরিশোধিত' : 'Paid'}
+                          </Text>
+                          <Text style={{ fontSize: 15, fontWeight: '800', color: '#0A7B3E' }}>
+                            {formatCurrency(b.total_amount, lang)}
+                          </Text>
+                        </View>
+                      ) : (
+                        <View style={{ flexDirection: 'row', gap: 16 }}>
+                          <View>
+                            <Text style={{ fontSize: 10.5, fontWeight: '700', color: colors.textMuted }}>
+                              {lang === 'bn' ? 'মোট ভাড়া' : 'Total'}
+                            </Text>
+                            <Text style={{ fontSize: 14.5, fontWeight: '800', color: colors.text }}>
+                              {formatCurrency(b.total_amount, lang)}
+                            </Text>
+                          </View>
+                          <View>
+                            <Text style={{ fontSize: 10.5, fontWeight: '700', color: '#DC2626' }}>
+                              {lang === 'bn' ? 'বকেয়া' : 'Due'}
+                            </Text>
+                            <Text style={{ fontSize: 14.5, fontWeight: '800', color: '#DC2626' }}>
+                              {formatCurrency(b.due_amount || 0, lang)}
+                            </Text>
+                          </View>
+                        </View>
+                      )}
+                      <View style={{ backgroundColor: colors.bg, paddingHorizontal: 11, paddingVertical: 6, borderRadius: 10, flexDirection: 'row', alignItems: 'center', gap: 3 }}>
+                        <Text style={{ fontSize: 11.5, fontWeight: '800', color: colors.text }}>
+                          {lang === 'bn' ? 'বিস্তারিত' : 'Details'}
+                        </Text>
+                        <Ionicons name="chevron-forward" size={13} color={colors.text} />
+                      </View>
                     </View>
                   )}
                 </TouchableOpacity>
-              ))}
+                );
+              })}
 
               {filteredBookings.length > bookingsVisibleCount && (
                 <TouchableOpacity
@@ -3864,81 +3985,118 @@ function renderMiniCalendar(
   onSelect: (ymd: string) => void,
   colors: any,
   lang: 'bn' | 'en',
-  cellPx?: number
+  _cellPx?: number
 ) {
-  const sizeStyle = cellPx ? { width: cellPx, height: cellPx } : {};
   const [y, m] = ym.split('-').map(Number);
   const firstDow = new Date(Date.UTC(y, m - 1, 1)).getUTCDay();
   const daysInMonth = new Date(Date.UTC(y, m, 0)).getUTCDate();
   const cells: Array<number | null> = [];
   for (let i = 0; i < firstDow; i++) cells.push(null);
   for (let d = 1; d <= daysInMonth; d++) cells.push(d);
+  while (cells.length % 7 !== 0) cells.push(null);
+
+  const weeks: Array<Array<number | null>> = [];
+  for (let i = 0; i < cells.length; i += 7) {
+    weeks.push(cells.slice(i, i + 7));
+  }
 
   const dayHeaders = lang === 'bn' ? ['র', 'সো', 'ম', 'বু', 'বৃ', 'শু', 'শ'] : ['S', 'M', 'T', 'W', 'T', 'F', 'S'];
 
   return (
-    <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]}>
-      <View style={styles.calRow}>
+    <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border, padding: 14, gap: 8 }]}>
+      {/* 7-column day headers */}
+      <View style={{ flexDirection: 'row', gap: 5 }}>
         {dayHeaders.map((h, i) => (
-          <Text key={i} style={[styles.calHead, { color: colors.textMuted }]}>
+          <Text
+            key={i}
+            style={{
+              flex: 1,
+              textAlign: 'center',
+              fontSize: 11.5,
+              fontWeight: '800',
+              color: i === 0 ? '#DC2626' : i === 5 ? '#0A7B3E' : colors.textMuted,
+            }}
+          >
             {h}
           </Text>
         ))}
       </View>
-      <View style={styles.calGrid}>
-        {cells.map((d, idx) => {
-          if (!d) return <View key={`e-${idx}`} style={[styles.calCellEmpty, sizeStyle]} />;
-          const ymd = `${ym}-${String(d).padStart(2, '0')}`;
-          const dayB = bookings.filter((b) => b.event_date === ymd);
-          const hasDay = dayB.some((b) => b.slot === 'DAY' || b.slot === 'FULL');
-          const hasNight = dayB.some((b) => b.slot === 'NIGHT' || b.slot === 'FULL');
-          const isSel = selectedDay === ymd;
 
-          return (
-            <TouchableOpacity
-              key={ymd}
-              onPress={() => onSelect(ymd)}
-              style={[
-                styles.calCell,
-                sizeStyle,
-                {
-                  borderColor: isSel ? colors.primary : colors.border,
-                  borderWidth: isSel ? 2 : 1,
-                },
-              ]}
-            >
-              <View
-                style={[
-                  styles.calHalf,
-                  {
-                    top: 0,
-                    backgroundColor: hasDay
-                      ? colors.mode === 'dark'
-                        ? '#5C141B'
-                        : '#FCA5A5'
-                      : colors.primarySoft,
-                  },
-                ]}
-              />
-              <View
-                style={[
-                  styles.calHalf,
-                  {
-                    bottom: 0,
-                    backgroundColor: hasNight
-                      ? colors.mode === 'dark'
-                        ? '#7F1D1D'
-                        : '#F87171'
-                      : colors.cardAlt,
-                  },
-                ]}
-              />
-              <Text style={[styles.calNum, { color: colors.text }]}>
-                {lang === 'bn' ? toBanglaDigits(d) : d}
-              </Text>
-            </TouchableOpacity>
-          );
-        })}
+      {/* Row-by-row 7-column weeks (guarantees Saturday always renders) */}
+      <View style={{ gap: 5 }}>
+        {weeks.map((week, wIdx) => (
+          <View key={wIdx} style={{ flexDirection: 'row', gap: 5 }}>
+            {week.map((d, dIdx) => {
+              if (!d) {
+                return <View key={`e-${wIdx}-${dIdx}`} style={{ flex: 1, height: 42 }} />;
+              }
+              const ymd = `${ym}-${String(d).padStart(2, '0')}`;
+              const dayB = bookings.filter((b) => b.event_date === ymd);
+              const hasConfirmed = dayB.some((b) => b.status === 'CONFIRMED');
+              const hasTentative = dayB.some((b) => b.status === 'TENTATIVE');
+              const isSel = selectedDay === ymd;
+
+              return (
+                <TouchableOpacity
+                  key={ymd}
+                  onPress={() => onSelect(ymd)}
+                  style={{
+                    flex: 1,
+                    height: 42,
+                    borderRadius: 11,
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    backgroundColor: isSel
+                      ? '#06203B'
+                      : colors.mode === 'dark'
+                      ? colors.bg
+                      : '#F4F6F9',
+                  }}
+                >
+                  <Text
+                    style={{
+                      fontSize: 13.5,
+                      fontWeight: isSel ? '800' : '700',
+                      color: isSel ? '#FFFFFF' : colors.text,
+                    }}
+                  >
+                    {lang === 'bn' ? toBanglaDigits(d) : d}
+                  </Text>
+                  <View style={{ flexDirection: 'row', gap: 3, marginTop: 2, height: 5 }}>
+                    {hasConfirmed && (
+                      <View style={{ width: 5, height: 5, borderRadius: 2.5, backgroundColor: isSel ? '#34D399' : '#0A7B3E' }} />
+                    )}
+                    {hasTentative && (
+                      <View style={{ width: 5, height: 5, borderRadius: 2.5, backgroundColor: isSel ? '#FBBF24' : '#B45309' }} />
+                    )}
+                  </View>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+        ))}
+      </View>
+
+      {/* Legend */}
+      <View style={{ flexDirection: 'row', justifyContent: 'center', gap: 16, paddingTop: 6, borderTopWidth: 1, borderTopColor: colors.border }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
+          <View style={{ width: 7, height: 7, borderRadius: 3.5, backgroundColor: '#0A7B3E' }} />
+          <Text style={{ fontSize: 11, fontWeight: '700', color: colors.textMuted }}>
+            {lang === 'bn' ? 'নিশ্চিত' : 'Confirmed'}
+          </Text>
+        </View>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
+          <View style={{ width: 7, height: 7, borderRadius: 3.5, backgroundColor: '#B45309' }} />
+          <Text style={{ fontSize: 11, fontWeight: '700', color: colors.textMuted }}>
+            {lang === 'bn' ? 'অস্থায়ী' : 'Tentative'}
+          </Text>
+        </View>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
+          <View style={{ width: 7, height: 7, borderRadius: 3.5, backgroundColor: '#CBD5E1' }} />
+          <Text style={{ fontSize: 11, fontWeight: '700', color: colors.textMuted }}>
+            {lang === 'bn' ? 'খালি' : 'Free'}
+          </Text>
+        </View>
       </View>
     </View>
   );
@@ -4080,6 +4238,10 @@ const styles = StyleSheet.create({
   },
   headerBrand: { flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1 },
   headerLogo: { width: 46, height: 46, borderRadius: 10 },
+  homeStatCard: { borderRadius: 16, borderWidth: 1, padding: 13, gap: 10 },
+  homeStatTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 6 },
+  homeStatIcon: { width: 30, height: 30, borderRadius: 9, alignItems: 'center', justifyContent: 'center' },
+  homeStatBottom: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between' },
   headerTitle: { fontSize: 15, fontWeight: '800' },
   headerActions: { flexDirection: 'row', gap: 8 },
   hdrBtn: { paddingHorizontal: 10, paddingVertical: 7, borderRadius: 10, borderWidth: 1 },

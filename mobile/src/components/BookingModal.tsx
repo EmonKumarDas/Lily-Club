@@ -14,9 +14,10 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { SafeScreen } from './ScreenShell';
+import { DatePickerModal } from './DatePickerModal';
 import { AppColors } from '../theme';
 import { apiFetch } from '../api';
-import { formatCurrency } from '../dateUtils';
+import { formatCurrency, formatDualDateFromYMD } from '../dateUtils';
 
 interface BookingModalProps {
   visible: boolean;
@@ -28,122 +29,6 @@ interface BookingModalProps {
   lang: 'bn' | 'en';
   colors: AppColors;
   onCreated: () => void;
-}
-
-// Simple inline calendar component
-function MiniCalendar({
-  selectedDate,
-  onSelectDate,
-  colors,
-  lang,
-}: {
-  selectedDate: string;
-  onSelectDate: (ymd: string) => void;
-  colors: AppColors;
-  lang: 'bn' | 'en';
-}) {
-  const today = new Date().toISOString().slice(0, 10);
-  const [viewYear, setViewYear] = useState(() => {
-    const d = selectedDate || today;
-    return parseInt(d.slice(0, 4), 10);
-  });
-  const [viewMonth, setViewMonth] = useState(() => {
-    const d = selectedDate || today;
-    return parseInt(d.slice(5, 7), 10);
-  });
-
-  const daysInMonth = new Date(viewYear, viewMonth, 0).getDate();
-  const firstDayOfWeek = new Date(viewYear, viewMonth - 1, 1).getDay(); // 0=Sun
-  const monthNames = lang === 'bn'
-    ? ['জানুয়ারি','ফেব্রুয়ারি','মার্চ','এপ্রিল','মে','জুন','জুলাই','আগস্ট','সেপ্টেম্বর','অক্টোবর','নভেম্বর','ডিসেম্বর']
-    : ['January','February','March','April','May','June','July','August','September','October','November','December'];
-  const dayLabels = lang === 'bn'
-    ? ['রবি','সোম','মঙ্গল','বুধ','বৃহ','শুক্র','শনি']
-    : ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
-
-  const goBack = () => {
-    if (viewMonth === 1) { setViewMonth(12); setViewYear(viewYear - 1); }
-    else setViewMonth(viewMonth - 1);
-  };
-  const goForward = () => {
-    if (viewMonth === 12) { setViewMonth(1); setViewYear(viewYear + 1); }
-    else setViewMonth(viewMonth + 1);
-  };
-
-  const cells: (number | null)[] = [];
-  for (let i = 0; i < firstDayOfWeek; i++) cells.push(null);
-  for (let d = 1; d <= daysInMonth; d++) cells.push(d);
-
-  return (
-    <View>
-      {/* Month navigation */}
-      <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
-        <TouchableOpacity onPress={goBack} style={{ padding: 6 }}>
-          <Ionicons name="chevron-back" size={20} color={colors.primary} />
-        </TouchableOpacity>
-        <Text style={{ fontWeight: '800', fontSize: 14, color: colors.text }}>
-          {monthNames[viewMonth - 1]} {viewYear}
-        </Text>
-        <TouchableOpacity onPress={goForward} style={{ padding: 6 }}>
-          <Ionicons name="chevron-forward" size={20} color={colors.primary} />
-        </TouchableOpacity>
-      </View>
-      {/* Day-of-week headers */}
-      <View style={{ flexDirection: 'row' }}>
-        {dayLabels.map((dl) => (
-          <View key={dl} style={{ flex: 1, alignItems: 'center', paddingVertical: 4 }}>
-            <Text style={{ fontSize: 10, fontWeight: '700', color: colors.textMuted }}>{dl}</Text>
-          </View>
-        ))}
-      </View>
-      {/* Day grid */}
-      <View style={{ flexDirection: 'row', flexWrap: 'wrap' }}>
-        {cells.map((day, idx) => {
-          if (day === null) {
-            return <View key={`e-${idx}`} style={{ width: '14.28%', height: 38 }} />;
-          }
-          const ymd = `${viewYear}-${String(viewMonth).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
-          const isSelected = ymd === selectedDate;
-          const isToday = ymd === today;
-          return (
-            <TouchableOpacity
-              key={ymd}
-              onPress={() => onSelectDate(ymd)}
-              style={{
-                width: '14.28%',
-                height: 38,
-                alignItems: 'center',
-                justifyContent: 'center',
-              }}
-            >
-              <View
-                style={{
-                  width: 32,
-                  height: 32,
-                  borderRadius: 16,
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  backgroundColor: isSelected ? colors.primary : 'transparent',
-                  borderWidth: isToday && !isSelected ? 1.5 : 0,
-                  borderColor: colors.primary,
-                }}
-              >
-                <Text
-                  style={{
-                    fontSize: 13,
-                    fontWeight: isSelected || isToday ? '800' : '500',
-                    color: isSelected ? '#fff' : isToday ? colors.primary : colors.text,
-                  }}
-                >
-                  {day}
-                </Text>
-              </View>
-            </TouchableOpacity>
-          );
-        })}
-      </View>
-    </View>
-  );
 }
 
 export const BookingModal: React.FC<BookingModalProps> = ({
@@ -172,6 +57,7 @@ export const BookingModal: React.FC<BookingModalProps> = ({
   const [saving, setSaving] = useState(false);
   const [custPickerOpen, setCustPickerOpen] = useState(false);
   const [custQuery, setCustQuery] = useState('');
+  const [datePickerOpen, setDatePickerOpen] = useState(false);
   const [keyboardHeight, setKeyboardHeight] = useState(0);
   const scrollRef = useRef<any>(null);
 
@@ -311,21 +197,27 @@ export const BookingModal: React.FC<BookingModalProps> = ({
           contentContainerStyle={[styles.body, { paddingBottom: 48 + keyboardHeight }]}
           keyboardShouldPersistTaps="handled"
         >
-          {/* Date Calendar Picker */}
+          {/* Date Calendar Picker Trigger (Original DatePickerModal) */}
           <Text style={[styles.label, { color: colors.textMuted }]}>
-            {lang === 'bn' ? '📅 তারিখ নির্বাচন করুন' : '📅 Select Date'}
+            {lang === 'bn' ? '📅 তারিখ নির্বাচন করুন' : '📅 Event Date'}
           </Text>
-          <View style={[styles.calendarBox, { backgroundColor: colors.card, borderColor: colors.border }]}>
-            <MiniCalendar
-              selectedDate={eventDate}
-              onSelectDate={setEventDate}
-              colors={colors}
-              lang={lang}
-            />
-          </View>
-          <Text style={{ fontSize: 12, fontWeight: '700', color: colors.primary, textAlign: 'center', marginTop: 4 }}>
-            {lang === 'bn' ? 'নির্বাচিত তারিখ:' : 'Selected:'} {eventDate}
-          </Text>
+          <TouchableOpacity
+            onPress={() => setDatePickerOpen(true)}
+            style={[
+              styles.dropdownTrigger,
+              { backgroundColor: colors.card, borderColor: colors.primary },
+            ]}
+          >
+            <View style={{ flex: 1 }}>
+              <Text style={{ color: colors.text, fontWeight: '800', fontSize: 14 }}>
+                {formatDualDateFromYMD(eventDate, lang)}
+              </Text>
+              <Text style={{ color: colors.primary, fontSize: 11, fontWeight: '700', marginTop: 2 }}>
+                {eventDate} • {lang === 'bn' ? 'পরিবর্তন করতে ট্যাপ করুন' : 'Tap to change date'}
+              </Text>
+            </View>
+            <Ionicons name="calendar-outline" size={22} color={colors.primary} />
+          </TouchableOpacity>
 
           {/* Customer Details (Inline New Customer OR Select Existing) */}
           <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginTop: 12, marginBottom: 6 }}>
@@ -620,6 +512,16 @@ export const BookingModal: React.FC<BookingModalProps> = ({
             />
           </SafeScreen>
         </Modal>
+
+        <DatePickerModal
+          visible={datePickerOpen}
+          title={lang === 'bn' ? 'অনুষ্ঠানের তারিখ নির্বাচন করুন' : 'Select Event Date'}
+          valueYMD={eventDate}
+          lang={lang}
+          colors={colors}
+          onClose={() => setDatePickerOpen(false)}
+          onSelectYMD={(ymd) => setEventDate(ymd)}
+        />
       </SafeScreen>
     </Modal>
   );
