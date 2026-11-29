@@ -94,7 +94,7 @@ const SafeInner: React.FC<{
   return (
     <KeyboardAvoidingView
       style={{ flex: 1, backgroundColor }}
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      behavior="padding"
     >
       {content}
     </KeyboardAvoidingView>

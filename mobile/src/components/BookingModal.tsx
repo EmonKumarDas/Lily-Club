@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   Modal,
   View,
@@ -10,7 +10,7 @@ import {
   StyleSheet,
   ActivityIndicator,
   Alert,
-  Platform,
+  Keyboard,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { SafeScreen } from './ScreenShell';
@@ -172,6 +172,21 @@ export const BookingModal: React.FC<BookingModalProps> = ({
   const [saving, setSaving] = useState(false);
   const [custPickerOpen, setCustPickerOpen] = useState(false);
   const [custQuery, setCustQuery] = useState('');
+  const [keyboardHeight, setKeyboardHeight] = useState(0);
+  const scrollRef = useRef<any>(null);
+
+  useEffect(() => {
+    const showSub = Keyboard.addListener('keyboardDidShow', (e) => {
+      setKeyboardHeight(e.endCoordinates?.height || 260);
+    });
+    const hideSub = Keyboard.addListener('keyboardDidHide', () => {
+      setKeyboardHeight(0);
+    });
+    return () => {
+      showSub.remove();
+      hideSub.remove();
+    };
+  }, []);
 
   const selectedCustomer = customers.find((c) => c.id === customerId);
   const filteredCustomers = customers.filter((c) => {
@@ -291,7 +306,11 @@ export const BookingModal: React.FC<BookingModalProps> = ({
           <View style={{ width: 36 }} />
         </View>
 
-        <ScrollView contentContainerStyle={styles.body}>
+        <ScrollView
+          ref={scrollRef}
+          contentContainerStyle={[styles.body, { paddingBottom: 48 + keyboardHeight }]}
+          keyboardShouldPersistTaps="handled"
+        >
           {/* Date Calendar Picker */}
           <Text style={[styles.label, { color: colors.textMuted }]}>
             {lang === 'bn' ? '📅 তারিখ নির্বাচন করুন' : '📅 Select Date'}
@@ -475,6 +494,7 @@ export const BookingModal: React.FC<BookingModalProps> = ({
                 value={price}
                 onChangeText={setPrice}
                 keyboardType="numeric"
+                onFocus={() => setTimeout(() => scrollRef.current?.scrollToEnd({ animated: true }), 180)}
                 style={[styles.input, { backgroundColor: colors.card, borderColor: colors.border, color: colors.text }]}
               />
             </View>
@@ -484,6 +504,7 @@ export const BookingModal: React.FC<BookingModalProps> = ({
                 value={advance}
                 onChangeText={setAdvance}
                 keyboardType="numeric"
+                onFocus={() => setTimeout(() => scrollRef.current?.scrollToEnd({ animated: true }), 180)}
                 style={[styles.input, { backgroundColor: colors.card, borderColor: colors.border, color: colors.text }]}
               />
             </View>
