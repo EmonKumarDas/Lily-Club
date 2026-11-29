@@ -3,6 +3,7 @@ import {
   View,
   Text,
   Image,
+  ImageBackground,
   ScrollView,
   TouchableOpacity,
   TextInput,
@@ -970,256 +971,329 @@ export default function App() {
   // ==================== 2. LOGIN SCREEN ====================
   if (!user) {
     return (
-      <SafeScreen backgroundColor={colors.bg}>
-        <StatusBar
-          barStyle={themeMode === 'dark' ? 'light-content' : 'dark-content'}
-        />
+      <SafeScreen backgroundColor="#061E38">
+        <StatusBar barStyle="light-content" />
         {renderOfflineBanner()}
-          <View style={styles.loginTopRow}>
-            <TouchableOpacity
-              onPress={() => setLanguageAndSave(lang, setLang)}
-              style={[styles.pillBtn, { backgroundColor: colors.card, borderColor: colors.border }]}
-            >
-              <Text style={{ color: colors.primary, fontWeight: '800', fontSize: 12 }}>
-                {lang === 'bn' ? 'EN' : 'বাং'}
-              </Text>
-            </TouchableOpacity>
-            <TouchableOpacity
-              onPress={toggleThemeMode}
-              style={[styles.pillBtn, { backgroundColor: colors.card, borderColor: colors.border }]}
-            >
-              <Ionicons
-                name={themeMode === 'dark' ? 'sunny' : 'moon'}
-                size={16}
-                color={colors.primary}
-              />
-            </TouchableOpacity>
-          </View>
+        <ScrollView
+          contentContainerStyle={{ flexGrow: 1, backgroundColor: colors.card }}
+          keyboardShouldPersistTaps="handled"
+          bounces={false}
+        >
+          {/* Top Navy Banquet Hall Hero */}
+          <ImageBackground
+            source={require('./assets/login-hero.jpg')}
+            style={styles.loginHeroBg}
+            resizeMode="cover"
+          >
+            <View style={styles.loginHeroOverlay}>
+              {/* Top Bar: Venue Portal Badge + Language/Theme Circles */}
+              <View style={styles.loginTopRow}>
+                <View style={styles.venueBadge}>
+                  <View style={styles.venueDot} />
+                  <Text style={styles.venueBadgeText}>
+                    {lang === 'bn' ? 'ভেন্যু পোর্টাল' : 'Venue Portal'}
+                  </Text>
+                </View>
 
-          <ScrollView contentContainerStyle={styles.loginWrap} keyboardShouldPersistTaps="handled">
-            <View
-              style={[
-                styles.loginCard,
-                {
-                  backgroundColor: colors.card,
-                  borderColor: colors.border,
-                  shadowColor: '#000',
-                  shadowOpacity: themeMode === 'dark' ? 0.35 : 0.08,
-                  shadowRadius: 16,
-                  shadowOffset: { width: 0, height: 6 },
-                  elevation: 4,
-                },
-              ]}
-            >
-              <View
-                style={[
-                  styles.loginLogoWrap,
-                  { backgroundColor: colors.primarySoft, borderColor: colors.primary + '33' },
-                ]}
-              >
-                <Image source={require('./assets/logo.png')} style={styles.loginLogo} resizeMode="contain" />
-              </View>
-              <Text style={[styles.loginTitle, { color: colors.crimson }]}>
-                লিলি <Text style={{ color: colors.text }}>কমিউনিটি সেন্টার</Text>
-              </Text>
-              <Text style={[styles.loginSub, { color: colors.textMuted }]}>
-                {lang === 'bn'
-                  ? 'বুকিং, দিন/রাত স্লট ও হিসাব ব্যবস্থাপনা'
-                  : 'Bookings, Day/Night Slots & Cash Memo'}
-              </Text>
-
-              {/* Segmented Role Tabs (ONLY choose which form is shown; role comes strictly from server) */}
-              <View
-                style={[
-                  styles.roleSegmentWrap,
-                  { backgroundColor: colors.bg, borderColor: colors.border },
-                ]}
-              >
-                {(
-                  [
-                    { key: 'OWNER', bn: 'মালিক', en: 'Owner', icon: 'shield-checkmark-outline' },
-                    { key: 'MANAGER', bn: 'ম্যানেজার', en: 'Manager', icon: 'briefcase-outline' },
-                    { key: 'STAFF', bn: 'স্টাফ', en: 'Staff', icon: 'person-outline' },
-                  ] as const
-                ).map((tab) => {
-                  const active = loginRoleTab === tab.key;
-                  return (
-                    <TouchableOpacity
-                      key={tab.key}
-                      onPress={() => setLoginRoleTab(tab.key)}
-                      style={[
-                        styles.roleSegmentBtn,
-                        {
-                          backgroundColor: active ? colors.primary : 'transparent',
-                        },
-                      ]}
-                    >
-                      <Ionicons
-                        name={tab.icon}
-                        size={14}
-                        color={active ? '#fff' : colors.textMuted}
-                      />
-                      <Text
-                        style={{
-                          color: active ? '#fff' : colors.textMuted,
-                          fontWeight: '800',
-                          fontSize: 12,
-                        }}
-                      >
-                        {lang === 'bn' ? tab.bn : tab.en}
-                      </Text>
-                    </TouchableOpacity>
-                  );
-                })}
-              </View>
-
-              {loginRoleTab === 'OWNER' ? (
-                <View style={{ width: '100%', gap: 12 }}>
+                <View style={{ flexDirection: 'row', gap: 8 }}>
                   <TouchableOpacity
-                    onPress={handleGoogleLogin}
-                    disabled={authLoading}
+                    onPress={() => setLanguageAndSave(lang, setLang)}
+                    style={styles.heroCircleBtn}
+                  >
+                    <Text style={{ color: '#FFFFFF', fontWeight: '800', fontSize: 11 }}>
+                      {lang === 'bn' ? 'EN' : 'বাং'}
+                    </Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    onPress={toggleThemeMode}
+                    style={styles.heroCircleBtn}
+                  >
+                    <Ionicons
+                      name={themeMode === 'dark' ? 'sunny' : 'moon-outline'}
+                      size={16}
+                      color="#34D399"
+                    />
+                  </TouchableOpacity>
+                </View>
+              </View>
+
+              {/* Bottom Hero Brand */}
+              <View style={styles.loginHeroBrand}>
+                <View style={styles.loginHeroIconBox}>
+                  <Ionicons name="business" size={24} color="#FFFFFF" />
+                </View>
+                <Text style={styles.loginHeroTitle}>
+                  {lang === 'bn' ? 'লিলি কমিউনিটি সেন্টার' : 'Lily Community Center'}
+                </Text>
+                <Text style={styles.loginHeroSub}>
+                  {lang === 'bn'
+                    ? 'বুকিং, দিন/রাত স্লট ও চুক্তিপত্র ব্যবস্থাপনা'
+                    : 'Bookings, Day/Night Slots & Agreement Management'}
+                </Text>
+              </View>
+            </View>
+          </ImageBackground>
+
+          {/* Curved Bottom Sheet */}
+          <View
+            style={[
+              styles.loginSheet,
+              { backgroundColor: colors.card },
+            ]}
+          >
+            <Text style={[styles.loginSheetTitle, { color: colors.text }]}>
+              {lang === 'bn' ? 'অ্যাকাউন্টে প্রবেশ করুন' : 'Sign In to Account'}
+            </Text>
+            <Text style={[styles.loginSheetSub, { color: colors.textMuted }]}>
+              {lang === 'bn'
+                ? 'লগইন করতে আপনার ভূমিকা নির্বাচন করুন'
+                : 'Select your role to continue'}
+            </Text>
+
+            {/* 3 Vertical Role Cards */}
+            <View style={styles.roleCardsRow}>
+              {(
+                [
+                  { key: 'OWNER', bn: 'মালিক', en: 'Owner', icon: 'shield-checkmark-outline' },
+                  { key: 'MANAGER', bn: 'ম্যানেজার', en: 'Manager', icon: 'people-outline' },
+                  { key: 'STAFF', bn: 'স্টাফ', en: 'Staff', icon: 'id-card-outline' },
+                ] as const
+              ).map((tab) => {
+                const active = loginRoleTab === tab.key;
+                return (
+                  <TouchableOpacity
+                    key={tab.key}
+                    onPress={() => setLoginRoleTab(tab.key)}
+                    activeOpacity={0.85}
                     style={[
-                      styles.primaryFullBtn,
+                      styles.roleCardBtn,
                       {
-                        backgroundColor: colors.primary,
-                        opacity: authLoading ? 0.7 : 1,
-                        marginTop: 0,
+                        backgroundColor: active
+                          ? '#06203B'
+                          : themeMode === 'dark'
+                          ? colors.bg
+                          : '#F4F6F9',
+                        borderColor: active
+                          ? '#06203B'
+                          : themeMode === 'dark'
+                          ? colors.border
+                          : '#E8EDF3',
                       },
                     ]}
                   >
-                    {authLoading ? (
-                      <ActivityIndicator size="small" color="#fff" />
-                    ) : (
-                      <Ionicons name="logo-google" size={18} color="#fff" />
-                    )}
-                    <Text style={styles.primaryFullBtnText}>
-                      {lang === 'bn' ? 'Google দিয়ে মালিক লগইন' : 'Owner Sign in with Google'}
+                    <Ionicons
+                      name={tab.icon}
+                      size={22}
+                      color={active ? '#FFFFFF' : colors.text}
+                    />
+                    <Text
+                      style={{
+                        color: active ? '#FFFFFF' : colors.text,
+                        fontWeight: '800',
+                        fontSize: 13,
+                        marginTop: 6,
+                      }}
+                    >
+                      {lang === 'bn' ? tab.bn : tab.en}
                     </Text>
                   </TouchableOpacity>
-                  <View
+                );
+              })}
+            </View>
+
+            {loginRoleTab === 'OWNER' ? (
+              <View style={{ width: '100%', gap: 14 }}>
+                <TouchableOpacity
+                  onPress={handleGoogleLogin}
+                  disabled={authLoading}
+                  activeOpacity={0.85}
+                  style={[
+                    styles.loginGreenBtn,
+                    { opacity: authLoading ? 0.7 : 1 },
+                  ]}
+                >
+                  {authLoading ? (
+                    <ActivityIndicator size="small" color="#fff" />
+                  ) : (
+                    <Ionicons name="log-in-outline" size={20} color="#fff" />
+                  )}
+                  <Text style={styles.loginGreenBtnText}>
+                    {lang === 'bn' ? 'Google দিয়ে মালিক লগইন' : 'Owner Sign in with Google'}
+                  </Text>
+                </TouchableOpacity>
+
+                <View
+                  style={[
+                    styles.loginInfoBox,
+                    {
+                      backgroundColor: themeMode === 'dark' ? colors.bg : '#F4F6F9',
+                      borderColor: themeMode === 'dark' ? colors.border : '#E8EDF3',
+                    },
+                  ]}
+                >
+                  <Ionicons
+                    name="shield-outline"
+                    size={17}
+                    color={colors.textMuted}
+                    style={{ marginTop: 1 }}
+                  />
+                  <Text style={{ flex: 1, fontSize: 12, color: colors.textMuted, lineHeight: 18 }}>
+                    {lang === 'bn'
+                      ? 'মালিক শুধুমাত্র যাচাইকৃত Google অ্যাকাউন্ট দিয়ে লগইন ও রুম তৈরি করতে পারবেন।'
+                      : 'Owners can sign in and create rooms with a verified Google account only.'}
+                  </Text>
+                </View>
+              </View>
+            ) : (
+              <View style={{ width: '100%', gap: 10 }}>
+                <View style={{ flexDirection: 'row', gap: 8 }}>
+                  <TouchableOpacity
+                    onPress={() => setMemberLoginMode('PIN')}
                     style={{
-                      backgroundColor: colors.primarySoft,
-                      borderRadius: 12,
-                      paddingHorizontal: 12,
+                      flex: 1,
                       paddingVertical: 10,
-                      flexDirection: 'row',
+                      borderRadius: 12,
+                      borderWidth: 1,
                       alignItems: 'center',
-                      gap: 8,
+                      backgroundColor: memberLoginMode === 'PIN' ? colors.primarySoft : colors.bg,
+                      borderColor: memberLoginMode === 'PIN' ? colors.primary : colors.border,
                     }}
                   >
-                    <Ionicons name="information-circle-outline" size={16} color={colors.primary} />
-                    <Text style={{ flex: 1, fontSize: 11, color: colors.textMuted, lineHeight: 16 }}>
-                      {lang === 'bn'
-                        ? 'মালিক শুধুমাত্র যাচাইকৃত Google অ্যাকাউন্ট দিয়ে লগইন ও রুম পরিচালনা করতে পারবেন।'
-                        : 'Owners sign in with a verified Google account only.'}
+                    <Text
+                      style={{
+                        fontSize: 12,
+                        fontWeight: '800',
+                        color: memberLoginMode === 'PIN' ? colors.primary : colors.textMuted,
+                      }}
+                    >
+                      {lang === 'bn' ? 'নিয়মিত (PIN)' : 'Returning (PIN)'}
                     </Text>
-                  </View>
-                </View>
-              ) : (
-                <View style={{ width: '100%', gap: 10 }}>
-                  <View style={{ flexDirection: 'row', gap: 8 }}>
-                    <TouchableOpacity
-                      onPress={() => setMemberLoginMode('PIN')}
-                      style={{
-                        flex: 1,
-                        paddingVertical: 9,
-                        borderRadius: 10,
-                        borderWidth: 1,
-                        alignItems: 'center',
-                        backgroundColor: memberLoginMode === 'PIN' ? colors.primarySoft : colors.bg,
-                        borderColor: memberLoginMode === 'PIN' ? colors.primary : colors.border,
-                      }}
-                    >
-                      <Text style={{ fontSize: 12, fontWeight: '800', color: memberLoginMode === 'PIN' ? colors.primary : colors.textMuted }}>
-                        {lang === 'bn' ? 'নিয়মিত (PIN)' : 'Returning (PIN)'}
-                      </Text>
-                    </TouchableOpacity>
-                    <TouchableOpacity
-                      onPress={() => setMemberLoginMode('INVITE')}
-                      style={{
-                        flex: 1,
-                        paddingVertical: 9,
-                        borderRadius: 10,
-                        borderWidth: 1,
-                        alignItems: 'center',
-                        backgroundColor: memberLoginMode === 'INVITE' ? colors.primarySoft : colors.bg,
-                        borderColor: memberLoginMode === 'INVITE' ? colors.primary : colors.border,
-                      }}
-                    >
-                      <Text style={{ fontSize: 12, fontWeight: '800', color: memberLoginMode === 'INVITE' ? colors.primary : colors.textMuted }}>
-                        {lang === 'bn' ? 'প্রথমবার (ইনভাইট)' : 'First Time (Invite)'}
-                      </Text>
-                    </TouchableOpacity>
-                  </View>
-
-                  <TextInput
-                    value={memberRoomId}
-                    onChangeText={setMemberRoomId}
-                    autoCapitalize="characters"
-                    placeholder={lang === 'bn' ? 'রুম আইডি (Room ID)' : 'Room ID'}
-                    placeholderTextColor={colors.textMuted}
-                    style={[styles.loginInput, { backgroundColor: colors.bg, borderColor: colors.border, color: colors.text }]}
-                  />
-                  {memberLoginMode === 'INVITE' && (
-                    <TextInput
-                      value={memberInviteCode}
-                      onChangeText={setMemberInviteCode}
-                      autoCapitalize="characters"
-                      placeholder={lang === 'bn' ? 'মালিকের দেওয়া ইনভাইট কোড (১২ অক্ষর)' : 'Owner-Issued Invite Code'}
-                      placeholderTextColor={colors.textMuted}
-                      style={[styles.loginInput, { backgroundColor: colors.bg, borderColor: colors.border, color: colors.text }]}
-                    />
-                  )}
-                  <TextInput
-                    value={memberLoginName}
-                    onChangeText={setMemberLoginName}
-                    autoCapitalize="none"
-                    placeholder={lang === 'bn' ? 'লগইন নাম (Login Name)' : 'Login Name'}
-                    placeholderTextColor={colors.textMuted}
-                    style={[styles.loginInput, { backgroundColor: colors.bg, borderColor: colors.border, color: colors.text }]}
-                  />
-                  <TextInput
-                    value={memberPin}
-                    onChangeText={setMemberPin}
-                    keyboardType="number-pad"
-                    secureTextEntry
-                    maxLength={12}
-                    placeholder={
-                      memberLoginMode === 'INVITE'
-                        ? lang === 'bn' ? 'নতুন ৬+ ডিজিটের পিন তৈরি করুন' : 'Create New 6+ Digit PIN'
-                        : lang === 'bn' ? 'আপনার ৬+ ডিজিটের পিন' : 'Your 6+ Digit PIN'
-                    }
-                    placeholderTextColor={colors.textMuted}
-                    style={[styles.loginInput, { backgroundColor: colors.bg, borderColor: colors.border, color: colors.text }]}
-                  />
-
+                  </TouchableOpacity>
                   <TouchableOpacity
-                    onPress={handleMemberAuthSubmit}
-                    disabled={memberSubmitting}
-                    style={[
-                      styles.primaryFullBtn,
-                      {
-                        backgroundColor: colors.primary,
-                        marginTop: 2,
-                        opacity: memberSubmitting ? 0.7 : 1,
-                      },
-                    ]}
+                    onPress={() => setMemberLoginMode('INVITE')}
+                    style={{
+                      flex: 1,
+                      paddingVertical: 10,
+                      borderRadius: 12,
+                      borderWidth: 1,
+                      alignItems: 'center',
+                      backgroundColor: memberLoginMode === 'INVITE' ? colors.primarySoft : colors.bg,
+                      borderColor: memberLoginMode === 'INVITE' ? colors.primary : colors.border,
+                    }}
                   >
-                    {memberSubmitting ? (
-                      <ActivityIndicator size="small" color="#fff" />
-                    ) : (
-                      <Ionicons name="lock-closed" size={16} color="#fff" />
-                    )}
-                    <Text style={styles.primaryFullBtnText}>
-                      {memberLoginMode === 'INVITE'
-                        ? lang === 'bn' ? 'ইনভাইট যাচাই ও পিন সেট করুন' : 'Verify Invite & Set PIN'
-                        : lang === 'bn' ? 'পিন দিয়ে লগইন করুন' : 'Sign In with PIN'}
+                    <Text
+                      style={{
+                        fontSize: 12,
+                        fontWeight: '800',
+                        color: memberLoginMode === 'INVITE' ? colors.primary : colors.textMuted,
+                      }}
+                    >
+                      {lang === 'bn' ? 'প্রথমবার (ইনভাইট)' : 'First Time (Invite)'}
                     </Text>
                   </TouchableOpacity>
                 </View>
-              )}
-            </View>
-          </ScrollView>
+
+                <TextInput
+                  value={memberRoomId}
+                  onChangeText={setMemberRoomId}
+                  autoCapitalize="characters"
+                  placeholder={lang === 'bn' ? 'রুম আইডি (Room ID)' : 'Room ID'}
+                  placeholderTextColor={colors.textMuted}
+                  style={[
+                    styles.loginInput,
+                    {
+                      backgroundColor: themeMode === 'dark' ? colors.bg : '#F4F6F9',
+                      borderColor: colors.border,
+                      color: colors.text,
+                    },
+                  ]}
+                />
+                {memberLoginMode === 'INVITE' && (
+                  <TextInput
+                    value={memberInviteCode}
+                    onChangeText={setMemberInviteCode}
+                    autoCapitalize="characters"
+                    placeholder={lang === 'bn' ? 'মালিকের দেওয়া ইনভাইট কোড (১২ অক্ষর)' : 'Owner-Issued Invite Code'}
+                    placeholderTextColor={colors.textMuted}
+                    style={[
+                      styles.loginInput,
+                      {
+                        backgroundColor: themeMode === 'dark' ? colors.bg : '#F4F6F9',
+                        borderColor: colors.border,
+                        color: colors.text,
+                      },
+                    ]}
+                  />
+                )}
+                <TextInput
+                  value={memberLoginName}
+                  onChangeText={setMemberLoginName}
+                  autoCapitalize="none"
+                  placeholder={lang === 'bn' ? 'লগইন নাম (Login Name)' : 'Login Name'}
+                  placeholderTextColor={colors.textMuted}
+                  style={[
+                    styles.loginInput,
+                    {
+                      backgroundColor: themeMode === 'dark' ? colors.bg : '#F4F6F9',
+                      borderColor: colors.border,
+                      color: colors.text,
+                    },
+                  ]}
+                />
+                <TextInput
+                  value={memberPin}
+                  onChangeText={setMemberPin}
+                  keyboardType="number-pad"
+                  secureTextEntry
+                  maxLength={12}
+                  placeholder={
+                    memberLoginMode === 'INVITE'
+                      ? lang === 'bn'
+                        ? 'নতুন ৬+ ডিজিটের পিন তৈরি করুন'
+                        : 'Create New 6+ Digit PIN'
+                      : lang === 'bn'
+                      ? 'আপনার ৬+ ডিজিটের পিন'
+                      : 'Your 6+ Digit PIN'
+                  }
+                  placeholderTextColor={colors.textMuted}
+                  style={[
+                    styles.loginInput,
+                    {
+                      backgroundColor: themeMode === 'dark' ? colors.bg : '#F4F6F9',
+                      borderColor: colors.border,
+                      color: colors.text,
+                    },
+                  ]}
+                />
+
+                <TouchableOpacity
+                  onPress={handleMemberAuthSubmit}
+                  disabled={memberSubmitting}
+                  activeOpacity={0.85}
+                  style={[
+                    styles.loginGreenBtn,
+                    { marginTop: 2, opacity: memberSubmitting ? 0.7 : 1 },
+                  ]}
+                >
+                  {memberSubmitting ? (
+                    <ActivityIndicator size="small" color="#fff" />
+                  ) : (
+                    <Ionicons name="lock-closed" size={16} color="#fff" />
+                  )}
+                  <Text style={styles.loginGreenBtnText}>
+                    {memberLoginMode === 'INVITE'
+                      ? lang === 'bn'
+                        ? 'ইনভাইট যাচাই ও পিন সেট করুন'
+                        : 'Verify Invite & Set PIN'
+                      : lang === 'bn'
+                      ? 'পিন দিয়ে লগইন করুন'
+                      : 'Sign In with PIN'}
+                  </Text>
+                </TouchableOpacity>
+              </View>
+            )}
+          </View>
+        </ScrollView>
 
           {/* Interactive Calendar Date Picker for Custom Date Range */}
         <DatePickerModal
@@ -3898,16 +3972,92 @@ const styles = StyleSheet.create({
     borderWidth: 1,
   },
   retryPill: { paddingHorizontal: 10, paddingVertical: 6, borderRadius: 8 },
-  loginWrap: { flexGrow: 1, justifyContent: 'center', paddingHorizontal: 18, paddingBottom: 24, paddingTop: 6 },
-  loginTopRow: { flexDirection: 'row', justifyContent: 'flex-end', gap: 8, paddingHorizontal: 18, paddingTop: 10 },
+  loginHeroBg: { width: '100%', minHeight: 300 },
+  loginHeroOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(6, 30, 56, 0.80)',
+    paddingHorizontal: 20,
+    paddingTop: 14,
+    paddingBottom: 46,
+    justifyContent: 'space-between',
+    minHeight: 300,
+  },
+  loginTopRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  venueBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: 'rgba(15, 42, 70, 0.88)',
+    borderColor: 'rgba(255, 255, 255, 0.14)',
+    borderWidth: 1,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 20,
+  },
+  venueDot: { width: 7, height: 7, borderRadius: 4, backgroundColor: '#10B981' },
+  venueBadgeText: { color: '#E2E8F0', fontSize: 12, fontWeight: '700' },
+  heroCircleBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: 'rgba(15, 42, 70, 0.88)',
+    borderColor: 'rgba(255, 255, 255, 0.16)',
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  loginHeroBrand: { marginTop: 32 },
+  loginHeroIconBox: {
+    width: 48,
+    height: 48,
+    borderRadius: 14,
+    backgroundColor: '#0E8A44',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 14,
+  },
+  loginHeroTitle: { color: '#FFFFFF', fontSize: 25, fontWeight: '800', letterSpacing: -0.3 },
+  loginHeroSub: { color: '#CBD5E1', fontSize: 13, marginTop: 5, fontWeight: '500' },
+  loginSheet: {
+    flex: 1,
+    borderTopLeftRadius: 28,
+    borderTopRightRadius: 28,
+    marginTop: -24,
+    paddingHorizontal: 20,
+    paddingTop: 26,
+    paddingBottom: 28,
+  },
+  loginSheetTitle: { fontSize: 21, fontWeight: '800' },
+  loginSheetSub: { fontSize: 13, marginTop: 4, marginBottom: 18 },
+  roleCardsRow: { flexDirection: 'row', gap: 10, marginBottom: 18 },
+  roleCardBtn: {
+    flex: 1,
+    paddingVertical: 15,
+    paddingHorizontal: 8,
+    borderRadius: 14,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  loginGreenBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    backgroundColor: '#0A7B3E',
+    paddingVertical: 15,
+    borderRadius: 14,
+  },
+  loginGreenBtnText: { color: '#FFFFFF', fontSize: 15, fontWeight: '800' },
+  loginInfoBox: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 10,
+    borderRadius: 14,
+    borderWidth: 1,
+    padding: 14,
+  },
   pillBtn: { paddingHorizontal: 12, paddingVertical: 8, borderRadius: 12, borderWidth: 1 },
-  loginCard: { borderRadius: 24, borderWidth: 1, paddingHorizontal: 20, paddingVertical: 22, alignItems: 'center' },
-  loginLogoWrap: { width: 96, height: 96, borderRadius: 24, borderWidth: 1.5, alignItems: 'center', justifyContent: 'center', marginBottom: 12, padding: 8 },
-  loginLogo: { width: 76, height: 76 },
-  loginTitle: { fontSize: 21, fontWeight: '800', textAlign: 'center' },
-  loginSub: { fontSize: 12, textAlign: 'center', marginTop: 4, marginBottom: 16 },
-  roleSegmentWrap: { flexDirection: 'row', borderRadius: 14, borderWidth: 1, padding: 4, gap: 4, width: '100%', marginBottom: 16 },
-  roleSegmentBtn: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 5, paddingVertical: 9, borderRadius: 10 },
   loginInput: { borderWidth: 1, borderRadius: 12, paddingHorizontal: 13, paddingVertical: 11, fontSize: 14, fontWeight: '600', width: '100%' },
   devLoginGrid: { width: '100%', gap: 10 },
   devHint: { fontSize: 12, fontWeight: '800', textAlign: 'center', marginBottom: 4 },
