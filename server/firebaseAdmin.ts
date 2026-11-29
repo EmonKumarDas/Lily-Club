@@ -450,6 +450,45 @@ export async function syncAllSqliteToFirestore(
       const creds = sqliteDb.prepare('SELECT * FROM member_credentials').all() as any[];
       synced.member_credentials = await writeDocs('member_credentials', creds.map((c) => ({ id: String(c.user_id), data: c })));
     } catch { }
+
+    // 11. Active Sessions, Slot Locks, Counters, Booking History & Notifications
+    try {
+      const now = Date.now();
+      const sessions = sqliteDb
+        .prepare('SELECT * FROM sessions WHERE is_revoked = 0 AND expires_at > ?')
+        .all(now) as any[];
+      synced.sessions = await writeDocs('sessions', sessions.map((s) => ({ id: String(s.id), data: s })));
+
+      const slotLocks = sqliteDb.prepare('SELECT * FROM booking_slot_locks').all() as any[];
+      synced.booking_slot_locks = await writeDocs(
+        'booking_slot_locks',
+        slotLocks.map((l) => ({ id: String(l.id), data: l }))
+      );
+
+      const bCounters = sqliteDb.prepare('SELECT * FROM booking_counters').all() as any[];
+      synced.booking_counters = await writeDocs(
+        'booking_counters',
+        bCounters.map((c) => ({ id: `${c.room_id}_${c.year}`, data: c }))
+      );
+
+      const rCounters = sqliteDb.prepare('SELECT * FROM receipt_counters').all() as any[];
+      synced.receipt_counters = await writeDocs(
+        'receipt_counters',
+        rCounters.map((c) => ({ id: `${c.room_id}_${c.year}`, data: c }))
+      );
+
+      const bHistory = sqliteDb.prepare('SELECT * FROM booking_history').all() as any[];
+      synced.booking_history = await writeDocs(
+        'booking_history',
+        bHistory.map((h) => ({ id: String(h.id), data: h }))
+      );
+
+      const notifs = sqliteDb.prepare('SELECT * FROM notifications').all() as any[];
+      synced.notifications = await writeDocs(
+        'notifications',
+        notifs.map((n) => ({ id: String(n.id), data: n }))
+      );
+    } catch { }
   } catch (err: any) {
     console.error('[Firebase Full Sync Error]:', err.message);
   }
@@ -545,6 +584,24 @@ export async function hydrateSqliteFromFirestore(sqliteDb: any): Promise<{ resto
 
     const creds = await readDocs('member_credentials');
     restored.member_credentials = upsertTable('member_credentials', creds.map((c) => c.data));
+
+    const sessions = await readDocs('sessions');
+    restored.sessions = upsertTable('sessions', sessions.map((s) => s.data));
+
+    const slotLocks = await readDocs('booking_slot_locks');
+    restored.booking_slot_locks = upsertTable('booking_slot_locks', slotLocks.map((l) => l.data));
+
+    const bCounters = await readDocs('booking_counters');
+    restored.booking_counters = upsertTable('booking_counters', bCounters.map((c) => c.data));
+
+    const rCounters = await readDocs('receipt_counters');
+    restored.receipt_counters = upsertTable('receipt_counters', rCounters.map((c) => c.data));
+
+    const bHistory = await readDocs('booking_history');
+    restored.booking_history = upsertTable('booking_history', bHistory.map((h) => h.data));
+
+    const notifs = await readDocs('notifications');
+    restored.notifications = upsertTable('notifications', notifs.map((n) => n.data));
   } finally {
     sqliteDb.exec('PRAGMA foreign_keys = ON');
   }

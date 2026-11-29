@@ -127,6 +127,17 @@ app.get('/api/app-version', (_req: Request, res: Response) => {
 // Enforce minimum supported client version on all API endpoints
 app.use('/api', enforceMinClientVersion);
 
+// Ensure Firestore hydration + demo purge finishes before any /api/auth or /api/rooms request executes
+let startupHydrationPromise: Promise<void> = Promise.resolve();
+
+app.use('/api', (req: Request, _res: Response, next: NextFunction) => {
+  if (req.path === '/health') {
+    next();
+    return;
+  }
+  void startupHydrationPromise.then(() => next(), () => next());
+});
+
 // Apply CSRF Protection and Server-Side Idempotency Guard to all API routes
 app.use('/api', csrfProtection);
 app.use('/api', idempotencyGuard);
@@ -165,7 +176,7 @@ app.get('/api/health', (_req: Request, res: Response) => {
     environment: liveCfg.APP_ENV,
     firebaseProjectId: getFirebaseProjectId(),
     firebaseEnabled: isFirestoreEnabled(),
-    serverRevision: '2026-11-29-no-demo-v2',
+    serverRevision: '2026-11-29-full-persist-v3',
     minSupportedVersion: liveCfg.APP_MIN_SUPPORTED_VERSION,
     latestVersion: liveCfg.APP_LATEST_VERSION,
     updateUrl: liveCfg.APP_UPDATE_URL,
@@ -206,10 +217,14 @@ if (!process.env.NODE_TEST_CONTEXT && !process.argv.includes('--test')) {
     console.log(`[LilyCC Server] Running in ${config.APP_ENV} mode on port ${config.PORT} (0.0.0.0)`);
     console.log(`[LilyCC Server] Public App URL: ${config.PUBLIC_APP_URL}`);
     ensureMemberAuthTables();
-    void purgeDemoDataFromSqliteAndFirestore(getDb())
+    startupHydrationPromise = purgeDemoDataFromSqliteAndFirestore(getDb())
       .then(() => hydrateSqliteFromFirestore(getDb()))
       .then(() => purgeDemoDataFromSqliteAndFirestore(getDb()))
-      .then(() => syncAllSqliteToFirestore(getDb()));
+      .then(() => syncAllSqliteToFirestore(getDb()))
+      .then(() => undefined)
+      .catch((err) => {
+        console.error('[Startup Hydration Error]:', err?.message || err);
+      });
   });
 }
 
