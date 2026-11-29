@@ -732,16 +732,6 @@ export default function App() {
     }
   };
 
-  const handleSeedDemo = async () => {
-    if (!activeRoom) return;
-    try {
-      await apiFetch(`/api/rooms/${activeRoom.id}/demo-data/seed`, { method: 'POST' });
-      await loadRoomData();
-    } catch (err: any) {
-      Alert.alert('Error', err.message);
-    }
-  };
-
   const handleAddCustomer = async () => {
     if (!activeRoom || !newCustName.trim() || !newCustPhone.trim()) {
       Alert.alert(lang === 'bn' ? 'নাম ও ফোন দিন' : 'Name & phone required');
@@ -985,46 +975,71 @@ export default function App() {
           barStyle={themeMode === 'dark' ? 'light-content' : 'dark-content'}
         />
         {renderOfflineBanner()}
-          <ScrollView contentContainerStyle={styles.loginWrap}>
-            <View style={styles.loginTopRow}>
-              <TouchableOpacity
-                onPress={() => setLanguageAndSave(lang, setLang)}
-                style={[styles.pillBtn, { backgroundColor: colors.card, borderColor: colors.border }]}
-              >
-                <Text style={{ color: colors.primary, fontWeight: '800', fontSize: 12 }}>
-                  {lang === 'bn' ? 'EN' : 'বাং'}
-                </Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                onPress={toggleThemeMode}
-                style={[styles.pillBtn, { backgroundColor: colors.card, borderColor: colors.border }]}
-              >
-                <Ionicons
-                  name={themeMode === 'dark' ? 'sunny' : 'moon'}
-                  size={16}
-                  color={colors.primary}
-                />
-              </TouchableOpacity>
-            </View>
+          <View style={styles.loginTopRow}>
+            <TouchableOpacity
+              onPress={() => setLanguageAndSave(lang, setLang)}
+              style={[styles.pillBtn, { backgroundColor: colors.card, borderColor: colors.border }]}
+            >
+              <Text style={{ color: colors.primary, fontWeight: '800', fontSize: 12 }}>
+                {lang === 'bn' ? 'EN' : 'বাং'}
+              </Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              onPress={toggleThemeMode}
+              style={[styles.pillBtn, { backgroundColor: colors.card, borderColor: colors.border }]}
+            >
+              <Ionicons
+                name={themeMode === 'dark' ? 'sunny' : 'moon'}
+                size={16}
+                color={colors.primary}
+              />
+            </TouchableOpacity>
+          </View>
 
-            <View style={[styles.loginCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
-              <Image source={require('./assets/logo.png')} style={styles.loginLogo} resizeMode="contain" />
+          <ScrollView contentContainerStyle={styles.loginWrap} keyboardShouldPersistTaps="handled">
+            <View
+              style={[
+                styles.loginCard,
+                {
+                  backgroundColor: colors.card,
+                  borderColor: colors.border,
+                  shadowColor: '#000',
+                  shadowOpacity: themeMode === 'dark' ? 0.35 : 0.08,
+                  shadowRadius: 16,
+                  shadowOffset: { width: 0, height: 6 },
+                  elevation: 4,
+                },
+              ]}
+            >
+              <View
+                style={[
+                  styles.loginLogoWrap,
+                  { backgroundColor: colors.primarySoft, borderColor: colors.primary + '33' },
+                ]}
+              >
+                <Image source={require('./assets/logo.png')} style={styles.loginLogo} resizeMode="contain" />
+              </View>
               <Text style={[styles.loginTitle, { color: colors.crimson }]}>
                 লিলি <Text style={{ color: colors.text }}>কমিউনিটি সেন্টার</Text>
               </Text>
               <Text style={[styles.loginSub, { color: colors.textMuted }]}>
                 {lang === 'bn'
-                  ? 'হল বুকিং, দিন/রাত স্লট ও চুক্তিপত্র ব্যবস্থাপনা'
-                  : 'Internal Hall Bookings, Day/Night Slots & Cash Memo'}
+                  ? 'বুকিং, দিন/রাত স্লট ও হিসাব ব্যবস্থাপনা'
+                  : 'Bookings, Day/Night Slots & Cash Memo'}
               </Text>
 
-              {/* Three Role Form Selector Tabs (ONLY choose which form is shown; role comes strictly from server) */}
-              <View style={{ flexDirection: 'row', gap: 6, marginTop: 14, width: '100%' }}>
+              {/* Segmented Role Tabs (ONLY choose which form is shown; role comes strictly from server) */}
+              <View
+                style={[
+                  styles.roleSegmentWrap,
+                  { backgroundColor: colors.bg, borderColor: colors.border },
+                ]}
+              >
                 {(
                   [
-                    { key: 'OWNER', bn: 'মালিক', en: 'Owner' },
-                    { key: 'MANAGER', bn: 'ম্যানেজার', en: 'Manager' },
-                    { key: 'STAFF', bn: 'স্টাফ', en: 'Staff' },
+                    { key: 'OWNER', bn: 'মালিক', en: 'Owner', icon: 'shield-checkmark-outline' },
+                    { key: 'MANAGER', bn: 'ম্যানেজার', en: 'Manager', icon: 'briefcase-outline' },
+                    { key: 'STAFF', bn: 'স্টাফ', en: 'Staff', icon: 'person-outline' },
                   ] as const
                 ).map((tab) => {
                   const active = loginRoleTab === tab.key;
@@ -1032,17 +1047,25 @@ export default function App() {
                     <TouchableOpacity
                       key={tab.key}
                       onPress={() => setLoginRoleTab(tab.key)}
-                      style={{
-                        flex: 1,
-                        paddingVertical: 9,
-                        borderRadius: 10,
-                        borderWidth: 1,
-                        alignItems: 'center',
-                        backgroundColor: active ? colors.primary : colors.bg,
-                        borderColor: active ? colors.primary : colors.border,
-                      }}
+                      style={[
+                        styles.roleSegmentBtn,
+                        {
+                          backgroundColor: active ? colors.primary : 'transparent',
+                        },
+                      ]}
                     >
-                      <Text style={{ color: active ? '#fff' : colors.text, fontWeight: '800', fontSize: 12 }}>
+                      <Ionicons
+                        name={tab.icon}
+                        size={14}
+                        color={active ? '#fff' : colors.textMuted}
+                      />
+                      <Text
+                        style={{
+                          color: active ? '#fff' : colors.textMuted,
+                          fontWeight: '800',
+                          fontSize: 12,
+                        }}
+                      >
                         {lang === 'bn' ? tab.bn : tab.en}
                       </Text>
                     </TouchableOpacity>
@@ -1051,7 +1074,7 @@ export default function App() {
               </View>
 
               {loginRoleTab === 'OWNER' ? (
-                <>
+                <View style={{ width: '100%', gap: 12 }}>
                   <TouchableOpacity
                     onPress={handleGoogleLogin}
                     disabled={authLoading}
@@ -1059,8 +1082,8 @@ export default function App() {
                       styles.primaryFullBtn,
                       {
                         backgroundColor: colors.primary,
-                        marginTop: 16,
                         opacity: authLoading ? 0.7 : 1,
+                        marginTop: 0,
                       },
                     ]}
                   >
@@ -1073,28 +1096,41 @@ export default function App() {
                       {lang === 'bn' ? 'Google দিয়ে মালিক লগইন' : 'Owner Sign in with Google'}
                     </Text>
                   </TouchableOpacity>
-                  <Text style={{ fontSize: 11, color: colors.textMuted, textAlign: 'center', marginTop: 10 }}>
-                    {lang === 'bn'
-                      ? 'মালিক শুধুমাত্র যাচাইকৃত Google অ্যাকাউন্ট দিয়ে লগইন ও রুম তৈরি করতে পারবেন।'
-                      : 'Owners sign in with a verified Google account only.'}
-                  </Text>
-                </>
+                  <View
+                    style={{
+                      backgroundColor: colors.primarySoft,
+                      borderRadius: 12,
+                      paddingHorizontal: 12,
+                      paddingVertical: 10,
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      gap: 8,
+                    }}
+                  >
+                    <Ionicons name="information-circle-outline" size={16} color={colors.primary} />
+                    <Text style={{ flex: 1, fontSize: 11, color: colors.textMuted, lineHeight: 16 }}>
+                      {lang === 'bn'
+                        ? 'মালিক শুধুমাত্র যাচাইকৃত Google অ্যাকাউন্ট দিয়ে লগইন ও রুম পরিচালনা করতে পারবেন।'
+                        : 'Owners sign in with a verified Google account only.'}
+                    </Text>
+                  </View>
+                </View>
               ) : (
-                <View style={{ width: '100%', gap: 9, marginTop: 14 }}>
-                  <View style={{ flexDirection: 'row', gap: 6 }}>
+                <View style={{ width: '100%', gap: 10 }}>
+                  <View style={{ flexDirection: 'row', gap: 8 }}>
                     <TouchableOpacity
                       onPress={() => setMemberLoginMode('PIN')}
                       style={{
                         flex: 1,
-                        paddingVertical: 7,
-                        borderRadius: 8,
+                        paddingVertical: 9,
+                        borderRadius: 10,
                         borderWidth: 1,
                         alignItems: 'center',
                         backgroundColor: memberLoginMode === 'PIN' ? colors.primarySoft : colors.bg,
                         borderColor: memberLoginMode === 'PIN' ? colors.primary : colors.border,
                       }}
                     >
-                      <Text style={{ fontSize: 11, fontWeight: '800', color: memberLoginMode === 'PIN' ? colors.primary : colors.textMuted }}>
+                      <Text style={{ fontSize: 12, fontWeight: '800', color: memberLoginMode === 'PIN' ? colors.primary : colors.textMuted }}>
                         {lang === 'bn' ? 'নিয়মিত (PIN)' : 'Returning (PIN)'}
                       </Text>
                     </TouchableOpacity>
@@ -1102,16 +1138,16 @@ export default function App() {
                       onPress={() => setMemberLoginMode('INVITE')}
                       style={{
                         flex: 1,
-                        paddingVertical: 7,
-                        borderRadius: 8,
+                        paddingVertical: 9,
+                        borderRadius: 10,
                         borderWidth: 1,
                         alignItems: 'center',
                         backgroundColor: memberLoginMode === 'INVITE' ? colors.primarySoft : colors.bg,
                         borderColor: memberLoginMode === 'INVITE' ? colors.primary : colors.border,
                       }}
                     >
-                      <Text style={{ fontSize: 11, fontWeight: '800', color: memberLoginMode === 'INVITE' ? colors.primary : colors.textMuted }}>
-                        {lang === 'bn' ? 'প্রথমবার (ইনভাইট কোড)' : 'First Time (Invite)'}
+                      <Text style={{ fontSize: 12, fontWeight: '800', color: memberLoginMode === 'INVITE' ? colors.primary : colors.textMuted }}>
+                        {lang === 'bn' ? 'প্রথমবার (ইনভাইট)' : 'First Time (Invite)'}
                       </Text>
                     </TouchableOpacity>
                   </View>
@@ -1122,7 +1158,7 @@ export default function App() {
                     autoCapitalize="characters"
                     placeholder={lang === 'bn' ? 'রুম আইডি (Room ID)' : 'Room ID'}
                     placeholderTextColor={colors.textMuted}
-                    style={[styles.inputBox, { borderColor: colors.border, color: colors.text }]}
+                    style={[styles.loginInput, { backgroundColor: colors.bg, borderColor: colors.border, color: colors.text }]}
                   />
                   {memberLoginMode === 'INVITE' && (
                     <TextInput
@@ -1131,7 +1167,7 @@ export default function App() {
                       autoCapitalize="characters"
                       placeholder={lang === 'bn' ? 'মালিকের দেওয়া ইনভাইট কোড (১২ অক্ষর)' : 'Owner-Issued Invite Code'}
                       placeholderTextColor={colors.textMuted}
-                      style={[styles.inputBox, { borderColor: colors.border, color: colors.text }]}
+                      style={[styles.loginInput, { backgroundColor: colors.bg, borderColor: colors.border, color: colors.text }]}
                     />
                   )}
                   <TextInput
@@ -1140,7 +1176,7 @@ export default function App() {
                     autoCapitalize="none"
                     placeholder={lang === 'bn' ? 'লগইন নাম (Login Name)' : 'Login Name'}
                     placeholderTextColor={colors.textMuted}
-                    style={[styles.inputBox, { borderColor: colors.border, color: colors.text }]}
+                    style={[styles.loginInput, { backgroundColor: colors.bg, borderColor: colors.border, color: colors.text }]}
                   />
                   <TextInput
                     value={memberPin}
@@ -1154,7 +1190,7 @@ export default function App() {
                         : lang === 'bn' ? 'আপনার ৬+ ডিজিটের পিন' : 'Your 6+ Digit PIN'
                     }
                     placeholderTextColor={colors.textMuted}
-                    style={[styles.inputBox, { borderColor: colors.border, color: colors.text }]}
+                    style={[styles.loginInput, { backgroundColor: colors.bg, borderColor: colors.border, color: colors.text }]}
                   />
 
                   <TouchableOpacity
@@ -1164,7 +1200,7 @@ export default function App() {
                       styles.primaryFullBtn,
                       {
                         backgroundColor: colors.primary,
-                        marginTop: 4,
+                        marginTop: 2,
                         opacity: memberSubmitting ? 0.7 : 1,
                       },
                     ]}
@@ -1549,18 +1585,6 @@ export default function App() {
                     </TouchableOpacity>
                   )}
                 </View>
-              )}
-
-              {/* Demo Prompt if empty */}
-              {halls.length === 0 && canSeeMoney && (
-                <TouchableOpacity
-                  onPress={handleSeedDemo}
-                  style={[styles.card, { backgroundColor: colors.goldSoft, borderColor: colors.gold }]}
-                >
-                  <Text style={{ color: colors.gold, fontWeight: '800', textAlign: 'center' }}>
-                    ✨ {lang === 'bn' ? 'ডেমো হল ও বুকিং লোড করতে ট্যাপ করুন' : 'Tap to Load [DEMO] Halls & Bookings'}
-                  </Text>
-                </TouchableOpacity>
               )}
 
               {/* Summary Grid (2 columns, zero overflow) */}
@@ -2175,23 +2199,6 @@ export default function App() {
                 </View>
               </TouchableOpacity>
 
-              <Text style={[styles.secHeading, { color: colors.text }]}>
-                {lang === 'bn' ? 'হলসমূহ' : 'Halls'}
-              </Text>
-              {halls.map((h) => (
-                <View key={h.id} style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]}>
-                  <Text style={{ fontWeight: '800', color: colors.text, fontSize: 15 }}>{h.name}</Text>
-                  <Text style={{ fontSize: 12, color: colors.textMuted, marginTop: 2 }}>
-                    {lang === 'bn' ? 'ধারণক্ষমতা:' : 'Capacity:'} {toBanglaDigits(h.capacity)} • {h.status}
-                  </Text>
-                  {canSeeMoney && (
-                    <Text style={{ fontSize: 12, color: colors.primary, fontWeight: '700', marginTop: 4 }}>
-                      দিন: {formatCurrency(h.day_price, lang)} | রাত: {formatCurrency(h.night_price, lang)} | দিন ও রাত: {formatCurrency(h.full_price, lang)}
-                    </Text>
-                  )}
-                </View>
-              ))}
-
               {canSeeMoney && report && (
                 <>
                   <Text style={[styles.secHeading, { color: colors.text }]}>
@@ -2296,10 +2303,8 @@ export default function App() {
           visible={newBookingOpen}
           onClose={() => setNewBookingOpen(false)}
           roomId={activeRoom.id}
-          halls={halls}
           customers={customers}
           initialDate={newBookingPrefill.date}
-          initialHallId={newBookingPrefill.hallId}
           initialSlot={newBookingPrefill.slot}
           lang={lang}
           colors={colors}
@@ -3893,13 +3898,17 @@ const styles = StyleSheet.create({
     borderWidth: 1,
   },
   retryPill: { paddingHorizontal: 10, paddingVertical: 6, borderRadius: 8 },
-  loginWrap: { flexGrow: 1, justifyContent: 'center', padding: 20 },
-  loginTopRow: { flexDirection: 'row', justifyContent: 'flex-end', gap: 8, marginBottom: 16 },
+  loginWrap: { flexGrow: 1, justifyContent: 'center', paddingHorizontal: 18, paddingBottom: 24, paddingTop: 6 },
+  loginTopRow: { flexDirection: 'row', justifyContent: 'flex-end', gap: 8, paddingHorizontal: 18, paddingTop: 10 },
   pillBtn: { paddingHorizontal: 12, paddingVertical: 8, borderRadius: 12, borderWidth: 1 },
-  loginCard: { borderRadius: 24, borderWidth: 1, padding: 24, alignItems: 'center' },
-  loginLogo: { width: 145, height: 145, marginBottom: 10 },
-  loginTitle: { fontSize: 22, fontWeight: '800', textAlign: 'center' },
-  loginSub: { fontSize: 12, textAlign: 'center', marginTop: 4, marginBottom: 18 },
+  loginCard: { borderRadius: 24, borderWidth: 1, paddingHorizontal: 20, paddingVertical: 22, alignItems: 'center' },
+  loginLogoWrap: { width: 96, height: 96, borderRadius: 24, borderWidth: 1.5, alignItems: 'center', justifyContent: 'center', marginBottom: 12, padding: 8 },
+  loginLogo: { width: 76, height: 76 },
+  loginTitle: { fontSize: 21, fontWeight: '800', textAlign: 'center' },
+  loginSub: { fontSize: 12, textAlign: 'center', marginTop: 4, marginBottom: 16 },
+  roleSegmentWrap: { flexDirection: 'row', borderRadius: 14, borderWidth: 1, padding: 4, gap: 4, width: '100%', marginBottom: 16 },
+  roleSegmentBtn: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 5, paddingVertical: 9, borderRadius: 10 },
+  loginInput: { borderWidth: 1, borderRadius: 12, paddingHorizontal: 13, paddingVertical: 11, fontSize: 14, fontWeight: '600', width: '100%' },
   devLoginGrid: { width: '100%', gap: 10 },
   devHint: { fontSize: 12, fontWeight: '800', textAlign: 'center', marginBottom: 4 },
   roleLoginBtn: {

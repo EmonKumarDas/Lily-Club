@@ -10,6 +10,7 @@ import {
   StyleSheet,
   ActivityIndicator,
   Alert,
+  Platform,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { SafeScreen } from './ScreenShell';
@@ -21,30 +22,141 @@ interface BookingModalProps {
   visible: boolean;
   onClose: () => void;
   roomId: string;
-  halls: any[];
   customers: any[];
   initialDate?: string;
-  initialHallId?: string;
   initialSlot?: 'DAY' | 'NIGHT' | 'FULL';
   lang: 'bn' | 'en';
   colors: AppColors;
   onCreated: () => void;
 }
 
+// Simple inline calendar component
+function MiniCalendar({
+  selectedDate,
+  onSelectDate,
+  colors,
+  lang,
+}: {
+  selectedDate: string;
+  onSelectDate: (ymd: string) => void;
+  colors: AppColors;
+  lang: 'bn' | 'en';
+}) {
+  const today = new Date().toISOString().slice(0, 10);
+  const [viewYear, setViewYear] = useState(() => {
+    const d = selectedDate || today;
+    return parseInt(d.slice(0, 4), 10);
+  });
+  const [viewMonth, setViewMonth] = useState(() => {
+    const d = selectedDate || today;
+    return parseInt(d.slice(5, 7), 10);
+  });
+
+  const daysInMonth = new Date(viewYear, viewMonth, 0).getDate();
+  const firstDayOfWeek = new Date(viewYear, viewMonth - 1, 1).getDay(); // 0=Sun
+  const monthNames = lang === 'bn'
+    ? ['জানুয়ারি','ফেব্রুয়ারি','মার্চ','এপ্রিল','মে','জুন','জুলাই','আগস্ট','সেপ্টেম্বর','অক্টোবর','নভেম্বর','ডিসেম্বর']
+    : ['January','February','March','April','May','June','July','August','September','October','November','December'];
+  const dayLabels = lang === 'bn'
+    ? ['রবি','সোম','মঙ্গল','বুধ','বৃহ','শুক্র','শনি']
+    : ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
+
+  const goBack = () => {
+    if (viewMonth === 1) { setViewMonth(12); setViewYear(viewYear - 1); }
+    else setViewMonth(viewMonth - 1);
+  };
+  const goForward = () => {
+    if (viewMonth === 12) { setViewMonth(1); setViewYear(viewYear + 1); }
+    else setViewMonth(viewMonth + 1);
+  };
+
+  const cells: (number | null)[] = [];
+  for (let i = 0; i < firstDayOfWeek; i++) cells.push(null);
+  for (let d = 1; d <= daysInMonth; d++) cells.push(d);
+
+  return (
+    <View>
+      {/* Month navigation */}
+      <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+        <TouchableOpacity onPress={goBack} style={{ padding: 6 }}>
+          <Ionicons name="chevron-back" size={20} color={colors.primary} />
+        </TouchableOpacity>
+        <Text style={{ fontWeight: '800', fontSize: 14, color: colors.text }}>
+          {monthNames[viewMonth - 1]} {viewYear}
+        </Text>
+        <TouchableOpacity onPress={goForward} style={{ padding: 6 }}>
+          <Ionicons name="chevron-forward" size={20} color={colors.primary} />
+        </TouchableOpacity>
+      </View>
+      {/* Day-of-week headers */}
+      <View style={{ flexDirection: 'row' }}>
+        {dayLabels.map((dl) => (
+          <View key={dl} style={{ flex: 1, alignItems: 'center', paddingVertical: 4 }}>
+            <Text style={{ fontSize: 10, fontWeight: '700', color: colors.textMuted }}>{dl}</Text>
+          </View>
+        ))}
+      </View>
+      {/* Day grid */}
+      <View style={{ flexDirection: 'row', flexWrap: 'wrap' }}>
+        {cells.map((day, idx) => {
+          if (day === null) {
+            return <View key={`e-${idx}`} style={{ width: '14.28%', height: 38 }} />;
+          }
+          const ymd = `${viewYear}-${String(viewMonth).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+          const isSelected = ymd === selectedDate;
+          const isToday = ymd === today;
+          return (
+            <TouchableOpacity
+              key={ymd}
+              onPress={() => onSelectDate(ymd)}
+              style={{
+                width: '14.28%',
+                height: 38,
+                alignItems: 'center',
+                justifyContent: 'center',
+              }}
+            >
+              <View
+                style={{
+                  width: 32,
+                  height: 32,
+                  borderRadius: 16,
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  backgroundColor: isSelected ? colors.primary : 'transparent',
+                  borderWidth: isToday && !isSelected ? 1.5 : 0,
+                  borderColor: colors.primary,
+                }}
+              >
+                <Text
+                  style={{
+                    fontSize: 13,
+                    fontWeight: isSelected || isToday ? '800' : '500',
+                    color: isSelected ? '#fff' : isToday ? colors.primary : colors.text,
+                  }}
+                >
+                  {day}
+                </Text>
+              </View>
+            </TouchableOpacity>
+          );
+        })}
+      </View>
+    </View>
+  );
+}
+
 export const BookingModal: React.FC<BookingModalProps> = ({
   visible,
   onClose,
   roomId,
-  halls,
   customers,
   initialDate,
-  initialHallId,
   initialSlot,
   lang,
   colors,
   onCreated,
 }) => {
-  const [hallId, setHallId] = useState(initialHallId || halls[0]?.id || '');
   const [customerMode, setCustomerMode] = useState<'NEW' | 'EXISTING'>('NEW');
   const [customerId, setCustomerId] = useState(customers[0]?.id || '');
   const [newCustName, setNewCustName] = useState('');
@@ -54,7 +166,7 @@ export const BookingModal: React.FC<BookingModalProps> = ({
   const [slot, setSlot] = useState<'DAY' | 'NIGHT' | 'FULL'>(initialSlot || 'DAY');
   const [eventType, setEventType] = useState<'WEDDING' | 'HOLUD' | 'RECEPTION' | 'BIRTHDAY' | 'MEETING' | 'OTHER'>('WEDDING');
   const [guestCount, setGuestCount] = useState('250');
-  const [price, setPrice] = useState('');
+  const [price, setPrice] = useState('0');
   const [advance, setAdvance] = useState('0');
   const [status, setStatus] = useState<'TENTATIVE' | 'CONFIRMED'>('CONFIRMED');
   const [saving, setSaving] = useState(false);
@@ -73,8 +185,6 @@ export const BookingModal: React.FC<BookingModalProps> = ({
 
   useEffect(() => {
     if (visible) {
-      const hId = initialHallId || halls[0]?.id || '';
-      setHallId(hId);
       setCustomerId(customers[0]?.id || '');
       setCustomerMode('NEW');
       setNewCustName('');
@@ -83,21 +193,13 @@ export const BookingModal: React.FC<BookingModalProps> = ({
       if (initialDate) setEventDate(initialDate);
       if (initialSlot) setSlot(initialSlot);
     }
-  }, [visible, initialDate, initialHallId, initialSlot, halls, customers]);
-
-  useEffect(() => {
-    const h = halls.find((item) => item.id === hallId);
-    if (h) {
-      const base = slot === 'DAY' ? h.day_price : slot === 'NIGHT' ? h.night_price : h.full_price;
-      setPrice(String(base || 0));
-    }
-  }, [hallId, slot, halls]);
+  }, [visible, initialDate, initialSlot, customers]);
 
   const handleSave = async () => {
-    if (!hallId || !/^\d{4}-\d{2}-\d{2}$/.test(eventDate)) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(eventDate)) {
       Alert.alert(
         lang === 'bn' ? 'তথ্য অসম্পূর্ণ' : 'Missing Fields',
-        lang === 'bn' ? 'হল এবং YYYY-MM-DD তারিখ দিন।' : 'Select hall and valid YYYY-MM-DD date.'
+        lang === 'bn' ? 'সঠিক তারিখ নির্বাচন করুন।' : 'Please select a valid date.'
       );
       return;
     }
@@ -153,7 +255,6 @@ export const BookingModal: React.FC<BookingModalProps> = ({
       await apiFetch(`/api/rooms/${roomId}/bookings`, {
         method: 'POST',
         body: JSON.stringify({
-          hall_id: hallId,
           customer_id: resolvedCustomerId,
           event_date: eventDate,
           slot,
@@ -191,30 +292,21 @@ export const BookingModal: React.FC<BookingModalProps> = ({
         </View>
 
         <ScrollView contentContainerStyle={styles.body}>
-          {/* Hall Picker */}
-          <Text style={[styles.label, { color: colors.textMuted }]}>{lang === 'bn' ? 'হল নির্বাচন' : 'Select Hall'}</Text>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
-            {halls.map((h) => {
-              const active = h.id === hallId;
-              return (
-                <TouchableOpacity
-                  key={h.id}
-                  onPress={() => setHallId(h.id)}
-                  style={[
-                    styles.chip,
-                    {
-                      backgroundColor: active ? colors.primary : colors.card,
-                      borderColor: active ? colors.primary : colors.border,
-                    },
-                  ]}
-                >
-                  <Text style={{ color: active ? '#fff' : colors.text, fontWeight: '700', fontSize: 13 }}>
-                    {h.name}
-                  </Text>
-                </TouchableOpacity>
-              );
-            })}
-          </ScrollView>
+          {/* Date Calendar Picker */}
+          <Text style={[styles.label, { color: colors.textMuted }]}>
+            {lang === 'bn' ? '📅 তারিখ নির্বাচন করুন' : '📅 Select Date'}
+          </Text>
+          <View style={[styles.calendarBox, { backgroundColor: colors.card, borderColor: colors.border }]}>
+            <MiniCalendar
+              selectedDate={eventDate}
+              onSelectDate={setEventDate}
+              colors={colors}
+              lang={lang}
+            />
+          </View>
+          <Text style={{ fontSize: 12, fontWeight: '700', color: colors.primary, textAlign: 'center', marginTop: 4 }}>
+            {lang === 'bn' ? 'নির্বাচিত তারিখ:' : 'Selected:'} {eventDate}
+          </Text>
 
           {/* Customer Details (Inline New Customer OR Select Existing) */}
           <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginTop: 12, marginBottom: 6 }}>
@@ -339,18 +431,8 @@ export const BookingModal: React.FC<BookingModalProps> = ({
             })}
           </View>
 
-          {/* Date & Guest Count */}
+          {/* Guest Count */}
           <View style={styles.twoCol}>
-            <View style={{ flex: 1 }}>
-              <Text style={[styles.label, { color: colors.textMuted }]}>{lang === 'bn' ? 'তারিখ (YYYY-MM-DD)' : 'Event Date'}</Text>
-              <TextInput
-                value={eventDate}
-                onChangeText={setEventDate}
-                placeholder="2026-11-30"
-                placeholderTextColor={colors.textMuted}
-                style={[styles.input, { backgroundColor: colors.card, borderColor: colors.border, color: colors.text }]}
-              />
-            </View>
             <View style={{ flex: 1 }}>
               <Text style={[styles.label, { color: colors.textMuted }]}>{lang === 'bn' ? 'অতিথি সংখ্যা' : 'Guests'}</Text>
               <TextInput
@@ -388,7 +470,7 @@ export const BookingModal: React.FC<BookingModalProps> = ({
           {/* Price & Advance */}
           <View style={styles.twoCol}>
             <View style={{ flex: 1 }}>
-              <Text style={[styles.label, { color: colors.textMuted }]}>{lang === 'bn' ? 'ভাড়া (৳)' : 'Hall Rent (৳)'}</Text>
+              <Text style={[styles.label, { color: colors.textMuted }]}>{lang === 'bn' ? 'ভাড়া (৳)' : 'Rent (৳)'}</Text>
               <TextInput
                 value={price}
                 onChangeText={setPrice}
@@ -536,6 +618,12 @@ const styles = StyleSheet.create({
   title: { fontSize: 17, fontWeight: '800' },
   body: { padding: 16, gap: 10, paddingBottom: 40 },
   label: { fontSize: 12, fontWeight: '700', marginTop: 4 },
+  calendarBox: {
+    borderWidth: 1,
+    borderRadius: 14,
+    padding: 10,
+    marginTop: 4,
+  },
   chipRow: { gap: 8, paddingVertical: 4 },
   chip: { paddingHorizontal: 14, paddingVertical: 9, borderRadius: 12, borderWidth: 1 },
   slotGrid: { flexDirection: 'row', gap: 8 },

@@ -1444,7 +1444,7 @@ router.post(
 
     const schema = z.object({
       customer_id: z.string().min(1),
-      hall_id: z.string().min(1),
+      hall_id: z.string().min(1).optional(),
       event_type: z.enum(['WEDDING', 'HOLUD', 'RECEPTION', 'ENGAGEMENT', 'BIRTHDAY', 'AQIQAH', 'MEETING', 'OTHER']),
       event_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
       slot: z.enum(['DAY', 'NIGHT', 'FULL']),

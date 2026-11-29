@@ -831,6 +831,27 @@ export function createRoom(
     ipAddress: actor.ip ?? null,
   });
 
+  // Auto-create a default hall so bookings work without explicit hall creation
+  const defaultHallId = crypto.randomUUID();
+  db.prepare(`
+    INSERT INTO halls (id, room_id, name, capacity, day_price, night_price, full_price, photos, facilities, is_active, is_demo, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(
+    defaultHallId,
+    roomId,
+    data.name.trim() || 'Main Hall',
+    500,
+    0,
+    0,
+    0,
+    '[]',
+    '[]',
+    1,
+    0,
+    now,
+    now
+  );
+
   return db.prepare('SELECT * FROM rooms WHERE id = ?').get(roomId) as RoomRow;
 }
 
@@ -2615,7 +2636,21 @@ export function createBooking(
   const room = getRoomById(roomId);
   if (!room) throw new Error('ROOM_NOT_FOUND');
 
-  const hall = getHallById(roomId, data.hall_id);
+  // If hall_id not provided, use the first active hall in the room (auto-created default)
+  let resolvedHallId = data.hall_id;
+  if (!resolvedHallId) {
+    const activeHalls = getRoomHalls(roomId, false);
+    if (activeHalls.length === 0) {
+      const err: any = new Error('No active halls in this room');
+      err.status = 400;
+      err.messageBn = 'এই রুমে কোনো সক্রিয় হল নেই।';
+      err.messageEn = 'No active halls in this room.';
+      throw err;
+    }
+    resolvedHallId = activeHalls[0].id;
+  }
+
+  const hall = getHallById(roomId, resolvedHallId);
   if (!hall) {
     const err: any = new Error('Hall not found in this room');
     err.status = 404;
