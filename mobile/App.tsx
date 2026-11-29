@@ -2318,118 +2318,204 @@ export default function App() {
 
           {/* TAB 4: CUSTOMERS */}
           {activeTab === 'customers' && (
-            <View style={{ gap: 10 }}>
+            <View style={{ gap: 12 }}>
               <View style={{ flexDirection: 'row', gap: 8 }}>
-                <TextInput
-                  value={customerSearch}
-                  onChangeText={setCustomerSearch}
-                  placeholder={lang === 'bn' ? 'গ্রাহকের নাম বা ফোন...' : 'Search name or phone...'}
-                  placeholderTextColor={colors.textMuted}
-                  style={[styles.searchBox, { backgroundColor: colors.card, borderColor: colors.border, color: colors.text }]}
-                />
+                <View style={[styles.searchBox, { backgroundColor: colors.card, borderColor: colors.border, flexDirection: 'row', alignItems: 'center', gap: 8 }]}>
+                  <Ionicons name="search-outline" size={17} color={colors.textMuted} />
+                  <TextInput
+                    value={customerSearch}
+                    onChangeText={setCustomerSearch}
+                    placeholder={lang === 'bn' ? 'গ্রাহকের নাম বা ফোন...' : 'Search name or phone...'}
+                    placeholderTextColor={colors.textMuted}
+                    style={{ flex: 1, color: colors.text, fontSize: 13.5, paddingVertical: 2 }}
+                  />
+                </View>
                 {canCreate && (
                   <TouchableOpacity
                     onPress={() => setAddCustOpen(true)}
-                    style={[styles.addSquareBtn, { backgroundColor: colors.primary }]}
+                    style={[styles.addSquareBtn, { backgroundColor: '#0A7B3E' }]}
                   >
-                    <Ionicons name="person-add" size={20} color="#fff" />
+                    <Ionicons name="person-add-outline" size={20} color="#fff" />
                   </TouchableOpacity>
                 )}
               </View>
 
-              {filteredCustomers.map((c) => (
+              <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                <Text style={{ fontSize: 18, fontWeight: '800', color: colors.text }}>
+                  {lang === 'bn' ? 'গ্রাহক তালিকা' : 'Customers'}
+                </Text>
+                <Text style={{ fontSize: 12, fontWeight: '700', color: colors.textMuted }}>
+                  {lang === 'bn'
+                    ? `মোট ${toBanglaDigits(filteredCustomers.length)} জন`
+                    : `${filteredCustomers.length} total`}
+                </Text>
+              </View>
+
+              {filteredCustomers.map((c, idx) => {
+                const avatarThemes = [
+                  { bg: '#06203B', fg: '#FFFFFF' },
+                  { bg: themeMode === 'dark' ? '#1E293B' : '#E2E8F0', fg: colors.text },
+                  { bg: '#A7F3D0', fg: '#065F46' },
+                ];
+                const av = avatarThemes[idx % avatarThemes.length];
+                const custBookings = bookings.filter((b) => b.customer_id === c.id && b.status !== 'CANCELLED');
+                const custDue = custBookings.reduce((sum, b) => sum + Number(b.due_amount || 0), 0);
+
+                return (
                 <TouchableOpacity
                   key={c.id}
                   onPress={() => openCustomerHistory(c)}
-                  style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]}
+                  style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border, padding: 14, gap: 10 }]}
                 >
-                  <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+                    <View style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: av.bg, alignItems: 'center', justifyContent: 'center' }}>
+                      <Text style={{ fontWeight: '800', fontSize: 15, color: av.fg }}>
+                        {(c.name || 'U').trim().slice(0, 2).toUpperCase()}
+                      </Text>
+                    </View>
                     <View style={{ flex: 1 }}>
-                      <Text style={{ fontWeight: '800', color: colors.text, fontSize: 15 }}>{c.name}</Text>
-                      <Text style={{ color: colors.textMuted, fontSize: 12, marginTop: 2 }}>📞 {c.phone}</Text>
-                      {c.address ? (
-                        <Text style={{ color: colors.textMuted, fontSize: 11, marginTop: 2 }} numberOfLines={1}>
-                          📍 {c.address}
-                        </Text>
-                      ) : null}
-                      <Text style={{ color: colors.primary, fontSize: 11, fontWeight: '700', marginTop: 4 }}>
-                        {lang === 'bn' ? 'সব বুকিং দেখতে ট্যাপ করুন →' : 'Tap to view all bookings →'}
+                      <Text style={{ fontWeight: '800', color: colors.text, fontSize: 15.5 }} numberOfLines={1}>
+                        {c.name}
+                      </Text>
+                      <Text style={{ color: colors.textMuted, fontSize: 12.5, marginTop: 2 }}>
+                        {c.phone}
                       </Text>
                     </View>
                     <TouchableOpacity
                       onPress={() => Linking.openURL(`tel:${c.phone}`)}
-                      style={[styles.hdrBtn, { backgroundColor: colors.primarySoft, borderColor: colors.primary }]}
+                      style={{ width: 38, height: 38, borderRadius: 19, backgroundColor: '#A7F3D0', alignItems: 'center', justifyContent: 'center' }}
                     >
-                      <Ionicons name="call" size={16} color={colors.primary} />
+                      <Ionicons name="call-outline" size={18} color="#065F46" />
                     </TouchableOpacity>
                   </View>
+
+                  <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingTop: 8, borderTopWidth: 1, borderTopColor: colors.border }}>
+                    <Text style={{ fontSize: 12, fontWeight: '600', color: colors.textMuted }}>
+                      {lang === 'bn'
+                        ? `মোট বুকিং: ${toBanglaDigits(custBookings.length)}টি`
+                        : `Bookings: ${custBookings.length}`}
+                    </Text>
+                    {custDue > 0 ? (
+                      <View style={{ backgroundColor: '#FEE2E2', paddingHorizontal: 10, paddingVertical: 4, borderRadius: 10 }}>
+                        <Text style={{ fontSize: 11.5, fontWeight: '800', color: '#DC2626' }}>
+                          {lang === 'bn' ? 'বকেয়া' : 'Due'} {formatCurrency(custDue, lang)}
+                        </Text>
+                      </View>
+                    ) : (
+                      <View style={{ backgroundColor: '#DCFCE7', paddingHorizontal: 10, paddingVertical: 4, borderRadius: 10 }}>
+                        <Text style={{ fontSize: 11.5, fontWeight: '800', color: '#0A7B3E' }}>
+                          {lang === 'bn' ? 'পরিশোধিত' : 'Paid'}
+                        </Text>
+                      </View>
+                    )}
+                  </View>
                 </TouchableOpacity>
-              ))}
+                );
+              })}
             </View>
           )}
 
-          {/* TAB 5: MORE (USER PROFILE, HALLS, REPORTS, EXPENSES, SERVER SETTINGS, LOGOUT) */}
+          {/* TAB 5: MORE */}
           {activeTab === 'more' && (
-            <View style={{ gap: 12 }}>
-              {/* Logged-in User Personal Profile Card */}
+            <View style={{ gap: 14 }}>
+              {/* Dark Navy Profile Hero Card */}
               <TouchableOpacity
                 onPress={openProfileModal}
-                style={[styles.card, { backgroundColor: colors.card, borderColor: colors.primary, flexDirection: 'row', alignItems: 'center', gap: 12 }]}
+                style={{ backgroundColor: '#06203B', borderRadius: 18, padding: 16, flexDirection: 'row', alignItems: 'center', gap: 12 }}
               >
                 {user?.picture ? (
-                  <Image source={{ uri: user.picture }} style={{ width: 52, height: 52, borderRadius: 26 }} />
+                  <Image source={{ uri: user.picture }} style={{ width: 50, height: 50, borderRadius: 25 }} />
                 ) : (
-                  <View style={{ width: 52, height: 52, borderRadius: 26, backgroundColor: colors.primarySoft, alignItems: 'center', justifyContent: 'center' }}>
-                    <Text style={{ fontSize: 20, fontWeight: '800', color: colors.primary }}>
+                  <View style={{ width: 50, height: 50, borderRadius: 25, backgroundColor: '#163452', alignItems: 'center', justifyContent: 'center' }}>
+                    <Text style={{ fontSize: 20, fontWeight: '800', color: '#FFFFFF' }}>
                       {(user?.name || 'U').slice(0, 1).toUpperCase()}
                     </Text>
                   </View>
                 )}
                 <View style={{ flex: 1 }}>
-                  <Text style={{ fontWeight: '800', color: colors.text, fontSize: 15 }}>{user?.name}</Text>
-                  <Text style={{ fontSize: 12, color: colors.textMuted }}>{user?.email}</Text>
-                  <Text style={{ fontSize: 11, fontWeight: '800', color: colors.primary, marginTop: 2 }}>
-                    {activeRole} • {lang === 'bn' ? 'প্রোফাইল ও সেটিংস সম্পাদনা →' : 'Edit Profile & Settings →'}
+                  <Text style={{ fontWeight: '800', color: '#FFFFFF', fontSize: 16 }}>{user?.name}</Text>
+                  <Text style={{ fontSize: 12, color: '#94A3B8', marginTop: 1 }}>{user?.email}</Text>
+                  <Text style={{ fontSize: 11.5, fontWeight: '800', color: '#34D399', marginTop: 4 }}>
+                    {activeRole} • {lang === 'bn' ? 'প্রোফাইল ও সেটিংস সম্পাদনা' : 'Edit Profile & Settings'}
                   </Text>
                 </View>
+                <Ionicons name="chevron-forward" size={18} color="#94A3B8" />
               </TouchableOpacity>
 
               {canSeeMoney && report && (
-                <>
-                  <Text style={[styles.secHeading, { color: colors.text }]}>
-                    {lang === 'bn' ? 'চলতি মাসের রিপোর্ট সারসংক্ষেপ' : 'Monthly Financial Summary'}
-                  </Text>
-                  <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.gold }]}>
-                    <Text style={{ color: colors.text, fontWeight: '700' }}>
-                      {lang === 'bn' ? 'মোট রাজস্ব:' : 'Revenue:'} {formatCurrency(report.revenue || 0, lang)}
+                <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border, padding: 16, gap: 10 }]}>
+                  <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <Text style={{ fontSize: 15, fontWeight: '800', color: colors.text }}>
+                      {lang === 'bn' ? 'চলতি মাসের রিপোর্ট সারসংক্ষেপ' : 'Monthly Financial Summary'}
                     </Text>
-                    <Text style={{ color: colors.primary, fontWeight: '700', marginTop: 4 }}>
-                      {lang === 'bn' ? 'সংগৃহীত:' : 'Collected:'} {formatCurrency(report.collected || 0, lang)}
+                    <View style={{ backgroundColor: colors.bg, borderColor: colors.border, borderWidth: 1, paddingHorizontal: 9, paddingVertical: 3, borderRadius: 10 }}>
+                      <Text style={{ fontSize: 10.5, fontWeight: '700', color: colors.textMuted }}>
+                        {(() => {
+                          const ym = dashboard?.currentMonthYM || new Date().toISOString().slice(0, 7);
+                          const [y, m] = ym.split('-').map(Number);
+                          return lang === 'bn'
+                            ? `${EN_MONTHS_BN[m - 1]} ${toBanglaDigits(y)}`
+                            : `${EN_MONTHS[m - 1].slice(0, 3)} ${y}`;
+                        })()}
+                      </Text>
+                    </View>
+                  </View>
+
+                  <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginTop: 4 }}>
+                    <Text style={{ color: colors.textMuted, fontWeight: '600', fontSize: 13 }}>
+                      {lang === 'bn' ? 'মোট রাজস্ব' : 'Total Revenue'}
                     </Text>
-                    <Text style={{ color: colors.crimson, fontWeight: '700', marginTop: 4 }}>
-                      {lang === 'bn' ? 'মোট খরচ:' : 'Expenses:'} {formatCurrency(report.expenses || 0, lang)}
-                    </Text>
-                    <Text style={{ color: colors.gold, fontWeight: '800', marginTop: 4 }}>
-                      {lang === 'bn' ? 'নিট লাভ:' : 'Net Profit:'} {formatCurrency(report.profit || 0, lang)}
+                    <Text style={{ color: colors.text, fontWeight: '700', fontSize: 14 }}>
+                      {formatCurrency(report.revenue || 0, lang)}
                     </Text>
                   </View>
-                </>
+                  <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <Text style={{ color: '#0A7B3E', fontWeight: '600', fontSize: 13 }}>
+                      {lang === 'bn' ? 'সংগৃহীত' : 'Collected'}
+                    </Text>
+                    <Text style={{ color: '#0A7B3E', fontWeight: '700', fontSize: 14 }}>
+                      {formatCurrency(report.collected || 0, lang)}
+                    </Text>
+                  </View>
+                  <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <Text style={{ color: '#DC2626', fontWeight: '600', fontSize: 13 }}>
+                      {lang === 'bn' ? 'মোট খরচ' : 'Expenses'}
+                    </Text>
+                    <Text style={{ color: '#DC2626', fontWeight: '700', fontSize: 14 }}>
+                      {formatCurrency(report.expenses || 0, lang)}
+                    </Text>
+                  </View>
+
+                  <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingTop: 10, marginTop: 2, borderTopWidth: 1, borderTopColor: colors.border }}>
+                    <Text style={{ color: colors.text, fontWeight: '800', fontSize: 14.5 }}>
+                      {lang === 'bn' ? 'নিট লাভ' : 'Net Profit'}
+                    </Text>
+                    <Text style={{ color: colors.text, fontWeight: '800', fontSize: 19 }}>
+                      {formatCurrency(report.profit || 0, lang)}
+                    </Text>
+                  </View>
+                </View>
               )}
 
               <TouchableOpacity
                 onPress={() => setActiveRoom(null)}
-                style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]}
+                style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 14 }]}
               >
-                <Text style={{ fontWeight: '800', color: colors.primary }}>
-                  🔄 {lang === 'bn' ? 'রুম পরিবর্তন করুন' : 'Switch Room'}
-                </Text>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                  <Ionicons name="swap-horizontal" size={18} color={colors.text} />
+                  <Text style={{ fontWeight: '800', color: colors.text, fontSize: 14 }}>
+                    {lang === 'bn' ? 'রুম পরিবর্তন করুন' : 'Switch Room'}
+                  </Text>
+                </View>
+                <Ionicons name="chevron-forward" size={17} color={colors.textMuted} />
               </TouchableOpacity>
 
               <TouchableOpacity
                 onPress={handleLogout}
-                style={[styles.card, { backgroundColor: colors.crimsonSoft, borderColor: colors.crimson }]}
+                style={{ backgroundColor: '#FEE2E2', borderRadius: 14, paddingVertical: 14, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 }}
               >
-                <Text style={{ fontWeight: '800', color: colors.crimson, textAlign: 'center' }}>
+                <Ionicons name="log-out-outline" size={18} color="#DC2626" />
+                <Text style={{ fontWeight: '800', color: '#DC2626', fontSize: 14 }}>
                   {lang === 'bn' ? 'লগআউট করুন' : 'Sign Out'}
                 </Text>
               </TouchableOpacity>
@@ -2714,40 +2800,38 @@ export default function App() {
         {/* Logged-in User Personal Profile & Settings Modal */}
         <Modal visible={profileModalOpen} animationType="slide" onRequestClose={() => setProfileModalOpen(false)}>
           <SafeScreen backgroundColor={colors.bg}>
-            <View style={[styles.header, { backgroundColor: colors.headerBg, borderBottomColor: colors.border }]}>
+            <View style={[styles.header, { backgroundColor: colors.card, borderBottomColor: colors.border }]}>
               <TouchableOpacity
                 onPress={() => setProfileModalOpen(false)}
-                style={{ flexDirection: 'row', alignItems: 'center', gap: 2 }}
+                style={{ width: 34, height: 34, borderRadius: 17, backgroundColor: colors.bg, alignItems: 'center', justifyContent: 'center' }}
               >
-                <Ionicons name="chevron-back" size={22} color={colors.text} />
-                <Text style={{ color: colors.text, fontWeight: '700', fontSize: 14 }}>
-                  {lang === 'bn' ? 'পিছনে' : 'Back'}
-                </Text>
+                <Ionicons name="arrow-back" size={18} color={colors.text} />
               </TouchableOpacity>
-              <Text style={[styles.headerTitle, { color: colors.text, flex: 1, textAlign: 'center' }]}>
+              <Text style={[styles.headerTitle, { color: colors.text, flex: 1, marginLeft: 10 }]}>
                 {lang === 'bn' ? 'ব্যক্তিগত প্রোফাইল ও সেটিংস' : 'My Profile & Settings'}
               </Text>
-              <View style={{ width: 48 }} />
             </View>
 
             <ScrollView contentContainerStyle={styles.scrollPad}>
-              <View style={{ alignItems: 'center', marginBottom: 16 }}>
+              <View style={{ alignItems: 'center', marginBottom: 18 }}>
                 {editProfilePic ? (
-                  <Image source={{ uri: editProfilePic }} style={{ width: 84, height: 84, borderRadius: 42, borderWidth: 2, borderColor: colors.primary }} />
+                  <Image source={{ uri: editProfilePic }} style={{ width: 84, height: 84, borderRadius: 42, borderWidth: 2, borderColor: '#06203B' }} />
                 ) : (
-                  <View style={{ width: 84, height: 84, borderRadius: 42, backgroundColor: colors.primarySoft, borderWidth: 2, borderColor: colors.primary, alignItems: 'center', justifyContent: 'center' }}>
-                    <Text style={{ fontSize: 32, fontWeight: '800', color: colors.primary }}>
+                  <View style={{ width: 84, height: 84, borderRadius: 42, backgroundColor: '#06203B', alignItems: 'center', justifyContent: 'center' }}>
+                    <Text style={{ fontSize: 32, fontWeight: '800', color: '#FFFFFF' }}>
                       {(editProfileName || user?.name || 'U').slice(0, 1).toUpperCase()}
                     </Text>
                   </View>
                 )}
-                <Text style={{ fontWeight: '800', fontSize: 16, color: colors.text, marginTop: 8 }}>{user?.email}</Text>
-                <Text style={{ fontSize: 12, fontWeight: '700', color: colors.primary, marginTop: 2 }}>
-                  {lang === 'bn' ? `বর্তমান রোল: ${activeRole}` : `Current Role: ${activeRole}`}
-                </Text>
+                <Text style={{ fontWeight: '800', fontSize: 15.5, color: colors.text, marginTop: 10 }}>{user?.email}</Text>
+                <View style={{ backgroundColor: '#DCFCE7', paddingHorizontal: 12, paddingVertical: 4, borderRadius: 12, marginTop: 6 }}>
+                  <Text style={{ fontSize: 11.5, fontWeight: '800', color: '#0A7B3E' }}>
+                    {lang === 'bn' ? `বর্তমান রোল: ${activeRole}` : `Current Role: ${activeRole}`}
+                  </Text>
+                </View>
               </View>
 
-              <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border, gap: 10 }]}>
+              <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border, padding: 16, gap: 10 }]}>
                 <Text style={{ fontSize: 12, fontWeight: '700', color: colors.textMuted }}>
                   {lang === 'bn' ? 'আপনার নাম' : 'Display Name'}
                 </Text>
@@ -2756,7 +2840,7 @@ export default function App() {
                   onChangeText={setEditProfileName}
                   placeholder={lang === 'bn' ? 'আপনার নাম লিখুন' : 'Your Name'}
                   placeholderTextColor={colors.textMuted}
-                  style={[styles.inputBox, { borderColor: colors.border, color: colors.text }]}
+                  style={[styles.inputBox, { backgroundColor: colors.bg, borderColor: colors.border, color: colors.text }]}
                 />
 
                 <Text style={{ fontSize: 12, fontWeight: '700', color: colors.textMuted }}>
@@ -2768,7 +2852,7 @@ export default function App() {
                   autoCapitalize="none"
                   placeholder="https://..."
                   placeholderTextColor={colors.textMuted}
-                  style={[styles.inputBox, { borderColor: colors.border, color: colors.text }]}
+                  style={[styles.inputBox, { backgroundColor: colors.bg, borderColor: colors.border, color: colors.text }]}
                 />
 
                 <Text style={{ fontSize: 12, fontWeight: '700', color: colors.textMuted }}>
@@ -2777,18 +2861,20 @@ export default function App() {
                 <View style={{ flexDirection: 'row', gap: 8 }}>
                   <TouchableOpacity
                     onPress={() => setLang((l) => (l === 'bn' ? 'en' : 'bn'))}
-                    style={[styles.modalBtn, { backgroundColor: colors.cardAlt, borderWidth: 1, borderColor: colors.border }]}
+                    style={[styles.modalBtn, { backgroundColor: colors.bg, borderWidth: 1, borderColor: colors.border, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6 }]}
                   >
-                    <Text style={{ color: colors.text, fontWeight: '700' }}>
-                      🌐 {lang === 'bn' ? 'ভাষা: বাংলা' : 'Language: English'}
+                    <Ionicons name="globe-outline" size={15} color={colors.text} />
+                    <Text style={{ color: colors.text, fontWeight: '700', fontSize: 12.5 }}>
+                      {lang === 'bn' ? 'ভাষা: বাংলা' : 'Language: English'}
                     </Text>
                   </TouchableOpacity>
                   <TouchableOpacity
                     onPress={toggleThemeMode}
-                    style={[styles.modalBtn, { backgroundColor: colors.cardAlt, borderWidth: 1, borderColor: colors.border }]}
+                    style={[styles.modalBtn, { backgroundColor: colors.bg, borderWidth: 1, borderColor: colors.border, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6 }]}
                   >
-                    <Text style={{ color: colors.text, fontWeight: '700' }}>
-                      {themeMode === 'dark' ? '🌙 Dark' : '☀️ White'}
+                    <Ionicons name={themeMode === 'dark' ? 'moon' : 'sunny-outline'} size={15} color={colors.text} />
+                    <Text style={{ color: colors.text, fontWeight: '700', fontSize: 12.5 }}>
+                      {themeMode === 'dark' ? (lang === 'bn' ? 'ডার্ক থিম' : 'Dark') : (lang === 'bn' ? 'হালকা থিম' : 'Light')}
                     </Text>
                   </TouchableOpacity>
                 </View>
@@ -2796,7 +2882,7 @@ export default function App() {
                 <TouchableOpacity
                   onPress={handleSaveProfile}
                   disabled={savingProfile}
-                  style={[styles.primaryFullBtn, { backgroundColor: colors.primary, marginTop: 6 }]}
+                  style={[styles.primaryFullBtn, { backgroundColor: '#0A7B3E', marginTop: 4 }]}
                 >
                   {savingProfile ? (
                     <ActivityIndicator color="#fff" />
@@ -2810,16 +2896,19 @@ export default function App() {
 
               <View style={{ gap: 10, marginTop: 14 }}>
                 {activeRole === 'OWNER' && activeRoom?.join_code && (
-                  <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.gold, gap: 8 }]}>
+                  <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border, padding: 16, gap: 10 }]}>
                     <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-                      <Text style={{ fontWeight: '800', color: colors.text, fontSize: 13.5 }}>
-                        🔑 {lang === 'bn' ? 'রুম আইডি (Room ID / Join Code)' : 'Room ID (Join Code)'}
-                      </Text>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                        <Ionicons name="key-outline" size={16} color={colors.text} />
+                        <Text style={{ fontWeight: '800', color: colors.text, fontSize: 14 }}>
+                          {lang === 'bn' ? 'রুম আইডি (Join Code)' : 'Room ID (Join Code)'}
+                        </Text>
+                      </View>
                       <TouchableOpacity
                         onPress={() => setShowRoomCode((v) => !v)}
-                        style={[styles.retryPill, { backgroundColor: colors.cardAlt }]}
+                        style={{ backgroundColor: colors.bg, borderColor: colors.border, borderWidth: 1, paddingHorizontal: 10, paddingVertical: 4, borderRadius: 10 }}
                       >
-                        <Text style={{ color: colors.text, fontSize: 11, fontWeight: '700' }}>
+                        <Text style={{ color: colors.text, fontSize: 11.5, fontWeight: '700' }}>
                           {showRoomCode
                             ? lang === 'bn' ? 'লুকান' : 'Hide'
                             : lang === 'bn' ? 'দেখুন' : 'Show'}
@@ -2835,12 +2924,12 @@ export default function App() {
                         backgroundColor: colors.bg,
                         borderWidth: 1,
                         borderColor: colors.border,
-                        borderRadius: 10,
-                        paddingHorizontal: 12,
+                        borderRadius: 12,
+                        paddingHorizontal: 14,
                         paddingVertical: 10,
                       }}
                     >
-                      <Text style={{ fontSize: 17, fontWeight: '800', letterSpacing: 2, color: colors.primary }}>
+                      <Text style={{ fontSize: 17, fontWeight: '800', letterSpacing: 2, color: '#0A7B3E' }}>
                         {showRoomCode ? activeRoom.join_code : '••••••••'}
                       </Text>
                       <TouchableOpacity
@@ -2849,9 +2938,9 @@ export default function App() {
                           setCopiedRoomCode(true);
                           setTimeout(() => setCopiedRoomCode(false), 2000);
                         }}
-                        style={[styles.retryPill, { backgroundColor: colors.primary }]}
+                        style={{ backgroundColor: '#06203B', paddingHorizontal: 12, paddingVertical: 6, borderRadius: 9 }}
                       >
-                        <Text style={{ color: '#fff', fontSize: 11.5, fontWeight: '800' }}>
+                        <Text style={{ color: '#fff', fontSize: 12, fontWeight: '800' }}>
                           {copiedRoomCode
                             ? lang === 'bn' ? '✓ কপি হয়েছে' : '✓ Copied'
                             : lang === 'bn' ? 'কপি' : 'Copy'}
@@ -2900,15 +2989,18 @@ export default function App() {
                         );
                       }}
                       style={{
-                        paddingVertical: 8,
-                        borderRadius: 8,
-                        borderWidth: 1,
-                        borderColor: colors.crimson,
-                        backgroundColor: colors.crimsonSoft,
+                        paddingVertical: 10,
+                        borderRadius: 10,
+                        backgroundColor: '#FEE2E2',
+                        flexDirection: 'row',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        gap: 6,
                       }}
                     >
-                      <Text style={{ color: colors.crimson, fontWeight: '800', fontSize: 12, textAlign: 'center' }}>
-                        🔄 {regeneratingCode
+                      <Ionicons name="refresh" size={14} color="#DC2626" />
+                      <Text style={{ color: '#DC2626', fontWeight: '800', fontSize: 12.5 }}>
+                        {regeneratingCode
                           ? lang === 'bn' ? 'তৈরি হচ্ছে...' : 'Regenerating...'
                           : lang === 'bn' ? 'রুম আইডি পুনর্নবীকরণ (Regenerate)' : 'Regenerate Room ID'}
                       </Text>
@@ -2922,14 +3014,20 @@ export default function App() {
                       setProfileModalOpen(false);
                       setTimeout(() => openTeamAccessModal(), 150);
                     }}
-                    style={[styles.card, { backgroundColor: colors.card, borderColor: colors.primary }]}
+                    style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border, flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14 }]}
                   >
-                    <Text style={{ fontWeight: '800', color: colors.primary }}>
-                      🛡️ {lang === 'bn' ? 'ম্যানেজার/স্টাফ ইনভাইট, পিন রিসেট ও ডিভাইস' : 'Member Invites, PIN Reset & Devices'}
-                    </Text>
-                    <Text style={{ fontSize: 11, color: colors.textMuted, marginTop: 2 }}>
-                      {lang === 'bn' ? 'এক-ব্যবহারযোগ্য কোড তৈরি, পিন রিসেট এবং ডিভাইস নিয়ন্ত্রণ করুন' : 'Create single-use codes, reset PINs & manage devices'}
-                    </Text>
+                    <View style={{ width: 38, height: 38, borderRadius: 11, backgroundColor: colors.bg, alignItems: 'center', justifyContent: 'center' }}>
+                      <Ionicons name="shield-checkmark-outline" size={18} color="#06203B" />
+                    </View>
+                    <View style={{ flex: 1 }}>
+                      <Text style={{ fontWeight: '800', color: colors.text, fontSize: 14 }}>
+                        {lang === 'bn' ? 'ম্যানেজার/স্টাফ ইনভাইট ও পিন রিসেট' : 'Member Invites & PIN Reset'}
+                      </Text>
+                      <Text style={{ fontSize: 11.5, color: colors.textMuted, marginTop: 2 }}>
+                        {lang === 'bn' ? 'এক-ব্যবহারযোগ্য কোড তৈরি ও ডিভাইস নিয়ন্ত্রণ' : 'Create single-use codes & manage devices'}
+                      </Text>
+                    </View>
+                    <Ionicons name="chevron-forward" size={17} color={colors.textMuted} />
                   </TouchableOpacity>
                 )}
 
@@ -2939,14 +3037,20 @@ export default function App() {
                       setProfileModalOpen(false);
                       setTimeout(() => openClubSettings(), 150);
                     }}
-                    style={[styles.card, { backgroundColor: colors.primarySoft, borderColor: colors.primary }]}
+                    style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border, flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14 }]}
                   >
-                    <Text style={{ fontWeight: '800', color: colors.primary }}>
-                      🎨 {lang === 'bn' ? 'ক্লাব ব্র্যান্ডিং, লোগো, ঠিকানা ও রঙ কাস্টমাইজ' : 'Customize Club Logo, Name, Address & Theme'}
-                    </Text>
-                    <Text style={{ fontSize: 11, color: colors.textMuted, marginTop: 2 }}>
-                      {lang === 'bn' ? 'লোগো, ক্লাবের নাম, একাধিক ফোন নম্বর ও ইমেইল পরিবর্তন করুন' : 'Edit logo, multiple phones, email & theme color'}
-                    </Text>
+                    <View style={{ width: 38, height: 38, borderRadius: 11, backgroundColor: '#DCFCE7', alignItems: 'center', justifyContent: 'center' }}>
+                      <Ionicons name="color-palette-outline" size={18} color="#0A7B3E" />
+                    </View>
+                    <View style={{ flex: 1 }}>
+                      <Text style={{ fontWeight: '800', color: colors.text, fontSize: 14 }}>
+                        {lang === 'bn' ? 'ক্লাব ব্র্যান্ডিং, লোগো ও ঠিকানা' : 'Club Branding, Logo & Address'}
+                      </Text>
+                      <Text style={{ fontSize: 11.5, color: colors.textMuted, marginTop: 2 }}>
+                        {lang === 'bn' ? 'লোগো, ক্লাবের নাম, ফোন ও ইমেইল পরিবর্তন করুন' : 'Edit logo, club name, phone & email'}
+                      </Text>
+                    </View>
+                    <Ionicons name="chevron-forward" size={17} color={colors.textMuted} />
                   </TouchableOpacity>
                 )}
 
@@ -2956,44 +3060,36 @@ export default function App() {
                       await Share.share({
                         message:
                           lang === 'bn'
-                            ? `${activeRoom?.name || 'লিলি কমিউনিটি সেন্টার'} — হল বুকিং ও হিসাব ব্যবস্থাপনা অ্যাপ`
-                            : `${activeRoom?.name || 'Lily Community Center'} — Hall Booking & Management App`,
+                            ? `${activeRoom?.name || 'লিলি কমিউনিটি সেন্টার'} — বুকিং ও হিসাব ব্যবস্থাপনা অ্যাপ`
+                            : `${activeRoom?.name || 'Lily Community Center'} — Booking & Management App`,
                       });
                     } catch { }
                   }}
-                  style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]}
+                  style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border, flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14 }]}
                 >
-                  <Text style={{ fontWeight: '800', color: colors.text, textAlign: 'center' }}>
-                    📤 {lang === 'bn' ? 'অ্যাপটি শেয়ার করুন' : 'Share App'}
+                  <View style={{ width: 38, height: 38, borderRadius: 11, backgroundColor: colors.bg, alignItems: 'center', justifyContent: 'center' }}>
+                    <Ionicons name="share-social-outline" size={18} color={colors.text} />
+                  </View>
+                  <Text style={{ flex: 1, fontWeight: '800', color: colors.text, fontSize: 14 }}>
+                    {lang === 'bn' ? 'অ্যাপটি শেয়ার করুন' : 'Share App'}
                   </Text>
-                </TouchableOpacity>
-
-                <TouchableOpacity
-                  onPress={() => {
-                    setProfileModalOpen(false);
-                    openRoomSelector();
-                  }}
-                  style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]}
-                >
-                  <Text style={{ fontWeight: '800', color: colors.primary, textAlign: 'center' }}>
-                    🔄 {lang === 'bn' ? 'রুম পরিবর্তন করুন' : 'Switch Room'}
-                  </Text>
+                  <Ionicons name="chevron-forward" size={17} color={colors.textMuted} />
                 </TouchableOpacity>
 
                 <TouchableOpacity
                   onPress={handleLogout}
-                  style={[styles.card, { backgroundColor: colors.crimsonSoft, borderColor: colors.crimson }]}
+                  style={{ backgroundColor: '#FEE2E2', borderRadius: 14, paddingVertical: 14, marginTop: 4 }}
                 >
-                  <Text style={{ fontWeight: '800', color: colors.crimson, textAlign: 'center' }}>
+                  <Text style={{ fontWeight: '800', color: '#DC2626', textAlign: 'center', fontSize: 14 }}>
                     {lang === 'bn' ? 'এই ডিভাইস থেকে লগআউট' : 'Sign Out (This Device)'}
                   </Text>
                 </TouchableOpacity>
 
                 <TouchableOpacity
                   onPress={handleLogoutAll}
-                  style={[styles.card, { backgroundColor: colors.card, borderColor: colors.crimson }]}
+                  style={{ backgroundColor: colors.card, borderColor: '#DC2626', borderWidth: 1, borderRadius: 14, paddingVertical: 14 }}
                 >
-                  <Text style={{ fontWeight: '800', color: colors.crimson, textAlign: 'center' }}>
+                  <Text style={{ fontWeight: '800', color: '#DC2626', textAlign: 'center', fontSize: 14 }}>
                     {lang === 'bn' ? 'সব ডিভাইস থেকে লগআউট করুন' : 'Sign Out From All Devices'}
                   </Text>
                 </TouchableOpacity>
