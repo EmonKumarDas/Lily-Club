@@ -357,6 +357,18 @@ function initSchema(db: DatabaseSync): void {
       FOREIGN KEY (notification_id) REFERENCES notifications(id) ON DELETE CASCADE,
       FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
     );
+
+    CREATE TABLE IF NOT EXISTS push_tokens (
+      id TEXT PRIMARY KEY,
+      room_id TEXT NOT NULL,
+      user_id TEXT NOT NULL,
+      token TEXT NOT NULL,
+      platform TEXT,
+      updated_at INTEGER NOT NULL,
+      FOREIGN KEY (room_id) REFERENCES rooms(id) ON DELETE CASCADE,
+      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+      UNIQUE(room_id, user_id, token)
+    );
   `);
 
   // Safe migration for Part 2 columns on existing rooms table
@@ -5997,6 +6009,39 @@ export function generateRoomDashboard(
     },
     recentActivity,
   };
+}
+
+export function upsertRoomPushToken(
+  roomId: string,
+  userId: string,
+  token: string,
+  platform?: string | null
+): void {
+  const db = getDb();
+  const cleanToken = token.trim();
+  if (!cleanToken) return;
+  const now = Date.now();
+  const id = crypto.randomUUID();
+  db.prepare(`
+    INSERT INTO push_tokens (id, room_id, user_id, token, platform, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?)
+    ON CONFLICT(room_id, user_id, token) DO UPDATE SET
+      platform = COALESCE(excluded.platform, push_tokens.platform),
+      updated_at = excluded.updated_at
+  `).run(id, roomId, userId, cleanToken, platform || null, now);
+}
+
+export function getRoomPushTokens(roomId: string): string[] {
+  const db = getDb();
+  const rows = db
+    .prepare(
+      `SELECT DISTINCT pt.token
+       FROM push_tokens pt
+       JOIN room_members rm ON rm.room_id = pt.room_id AND rm.user_id = pt.user_id
+       WHERE pt.room_id = ? AND rm.status = 'ACTIVE'`
+    )
+    .all(roomId) as Array<{ token: string }>;
+  return rows.map((r) => r.token).filter(Boolean);
 }
 
 

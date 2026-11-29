@@ -337,7 +337,18 @@ router.patch('/preferences/language', requireAuth, (req: Request, res: Response)
 router.patch('/profile', requireAuth, (req: Request, res: Response) => {
   const schema = z.object({
     name: z.string().min(2).max(120).optional(),
-    picture: z.string().max(500).nullable().optional(),
+    picture: z
+      .string()
+      .max(600_000)
+      .refine(
+        (val) =>
+          val === '' ||
+          /^https?:\/\//i.test(val) ||
+          /^data:image\/(jpeg|jpg|png|webp);base64,/i.test(val),
+        { message: 'Invalid image URL or data URI' }
+      )
+      .nullable()
+      .optional(),
   });
   const parsed = schema.safeParse(req.body);
   if (!parsed.success) {

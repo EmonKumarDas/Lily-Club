@@ -18,6 +18,7 @@ import {
   PanResponder,
   Share,
   AppState,
+  Platform,
 } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -25,6 +26,7 @@ import * as SplashScreen from 'expo-splash-screen';
 import * as ImagePicker from 'expo-image-picker';
 import * as Clipboard from 'expo-clipboard';
 import * as Updates from 'expo-updates';
+import * as Notifications from 'expo-notifications';
 import NetInfo from '@react-native-community/netinfo';
 import { Ionicons } from '@expo/vector-icons';
 import { LIGHT_COLORS, DARK_COLORS, ThemeMode } from './src/theme';
@@ -53,6 +55,16 @@ import { DatePickerModal } from './src/components/DatePickerModal';
 import { SafeScreen, useResponsiveLayout } from './src/components/ScreenShell';
 
 SplashScreen.preventAutoHideAsync().catch(() => { });
+
+Notifications.setNotificationHandler({
+  handleNotification: async () => ({
+    shouldShowAlert: true,
+    shouldPlaySound: true,
+    shouldSetBadge: true,
+    shouldShowBanner: true,
+    shouldShowList: true,
+  }),
+});
 
 type TabKey = 'home' | 'calendar' | 'bookings' | 'customers' | 'more';
 
@@ -432,6 +444,74 @@ function MainApp() {
   const [newRoomPhone, setNewRoomPhone] = useState('01955 66 66 22');
   const [joinCodeInput, setJoinCodeInput] = useState('');
 
+  // Notifications State (in-app + push)
+  const [notificationsOpen, setNotificationsOpen] = useState(false);
+  const [notificationsList, setNotificationsList] = useState<any[]>([]);
+  const [unreadNotifCount, setUnreadNotifCount] = useState(0);
+  const [loadingNotifs, setLoadingNotifs] = useState(false);
+
+  const loadNotifications = useCallback(async (roomIdOverride?: string) => {
+    const rid = roomIdOverride || activeRoom?.id;
+    if (!rid) return;
+    setLoadingNotifs(true);
+    try {
+      const res = await apiFetch<{ notifications: any[]; unreadCount: number }>(
+        `/api/rooms/${rid}/notifications`
+      );
+      setNotificationsList(res.notifications || []);
+      setUnreadNotifCount(Number(res.unreadCount || 0));
+    } catch {
+      // Ignore transient errors
+    } finally {
+      setLoadingNotifs(false);
+    }
+  }, [activeRoom?.id]);
+
+  useEffect(() => {
+    if (!activeRoom?.id) return;
+    void loadNotifications(activeRoom.id);
+
+    let cancelled = false;
+    (async () => {
+      try {
+        if (Platform.OS === 'android') {
+          await Notifications.setNotificationChannelAsync('default', {
+            name: 'Default',
+            importance: Notifications.AndroidImportance.MAX,
+            vibrationPattern: [0, 250, 250, 250],
+            lightColor: '#0A7B3E',
+          });
+        }
+        const { status: existingStatus } = await Notifications.getPermissionsAsync();
+        let finalStatus = existingStatus;
+        if (existingStatus !== 'granted') {
+          const { status } = await Notifications.requestPermissionsAsync();
+          finalStatus = status;
+        }
+        if (finalStatus !== 'granted' || cancelled) return;
+        const tokenResp = await Notifications.getExpoPushTokenAsync({
+          projectId: '0ccd6088-a506-4db4-a284-88db7c3e3603',
+        });
+        if (tokenResp?.data && !cancelled) {
+          await apiFetch(`/api/rooms/${activeRoom.id}/push-token`, {
+            method: 'POST',
+            body: JSON.stringify({ token: tokenResp.data, platform: Platform.OS }),
+          });
+        }
+      } catch {
+        // Push token registration may fail on emulators without Play Services
+      }
+    })();
+
+    const sub = Notifications.addNotificationReceivedListener(() => {
+      void loadNotifications(activeRoom.id);
+    });
+    return () => {
+      cancelled = true;
+      sub.remove();
+    };
+  }, [activeRoom?.id, loadNotifications]);
+
   // Monitor device connectivity
   useEffect(() => {
     const unsub = NetInfo.addEventListener((state) => {
@@ -692,6 +772,7 @@ function MainApp() {
           pollTimerRef.current = null;
         }
         await setAuthToken(res.token);
+        setActiveTab('home');
         await loadSession();
       }
     } catch { }
@@ -802,6 +883,7 @@ function MainApp() {
         await setAuthToken(res.token);
         setMemberPin('');
         setMemberInviteCode('');
+        setActiveTab('home');
         await loadSession();
       }
     } catch (err: any) {
@@ -953,6 +1035,38 @@ function MainApp() {
     setEditProfileName(user?.name || '');
     setEditProfilePic(user?.picture || '');
     setProfileModalOpen(true);
+  };
+
+  const handlePickProfilePhoto = async () => {
+    try {
+      const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (!perm.granted) {
+        Alert.alert(
+          lang === 'bn' ? 'অনুমতি প্রয়োজন' : 'Permission Required',
+          lang === 'bn'
+            ? 'ফোন থেকে ছবি নির্বাচন করতে গ্যালারি অনুমতি দিন।'
+            : 'Please allow photo library access to choose a profile picture.'
+        );
+        return;
+      }
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ['images'],
+        allowsEditing: true,
+        aspect: [1, 1],
+        quality: 0.35,
+        base64: true,
+      });
+      if (!result.canceled && result.assets?.[0]) {
+        const asset = result.assets[0];
+        if (asset.base64) {
+          setEditProfilePic(`data:image/jpeg;base64,${asset.base64}`);
+        } else if (asset.uri) {
+          setEditProfilePic(asset.uri);
+        }
+      }
+    } catch (err: any) {
+      Alert.alert('Error', err?.message || 'Could not pick image');
+    }
   };
 
   const handleSaveProfile = async () => {
@@ -1711,6 +1825,23 @@ function MainApp() {
 
           <View style={styles.headerActions}>
             <TouchableOpacity
+              onPress={() => {
+                setNotificationsOpen(true);
+                void loadNotifications();
+              }}
+              hitSlop={{ top: 8, bottom: 8, left: 6, right: 6 }}
+              style={{ width: 34, height: 34, borderRadius: 17, backgroundColor: colors.bg, borderWidth: 1, borderColor: colors.border, alignItems: 'center', justifyContent: 'center' }}
+            >
+              <Ionicons name="notifications-outline" size={18} color={colors.text} />
+              {unreadNotifCount > 0 && (
+                <View style={{ position: 'absolute', top: -2, right: -2, minWidth: 16, height: 16, borderRadius: 8, backgroundColor: '#DC2626', alignItems: 'center', justifyContent: 'center', paddingHorizontal: 3 }}>
+                  <Text style={{ color: '#FFFFFF', fontSize: 9, fontWeight: '800' }}>
+                    {unreadNotifCount > 9 ? '9+' : unreadNotifCount}
+                  </Text>
+                </View>
+              )}
+            </TouchableOpacity>
+            <TouchableOpacity
               onPress={() => setLanguageAndSave(lang, setLang)}
               hitSlop={{ top: 8, bottom: 8, left: 6, right: 6 }}
               style={[styles.hdrBtn, { backgroundColor: colors.bg, borderColor: colors.border, borderRadius: 18, paddingHorizontal: 11 }]}
@@ -1722,9 +1853,13 @@ function MainApp() {
             <TouchableOpacity
               onPress={openProfileModal}
               hitSlop={{ top: 8, bottom: 8, left: 6, right: 6 }}
-              style={{ width: 34, height: 34, borderRadius: 17, backgroundColor: colors.bg, borderWidth: 1, borderColor: colors.border, alignItems: 'center', justifyContent: 'center' }}
+              style={{ width: 34, height: 34, borderRadius: 17, backgroundColor: colors.bg, borderWidth: 1, borderColor: colors.border, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}
             >
-              <Ionicons name="person-circle-outline" size={20} color={colors.text} />
+              {user?.picture ? (
+                <Image source={{ uri: user.picture }} style={{ width: 34, height: 34, borderRadius: 17 }} />
+              ) : (
+                <Ionicons name="person-circle-outline" size={20} color={colors.text} />
+              )}
             </TouchableOpacity>
           </View>
         </View>
@@ -2626,7 +2761,6 @@ function MainApp() {
                 )}
                 <View style={{ flex: 1 }}>
                   <Text style={{ fontWeight: '800', color: '#FFFFFF', fontSize: 16 }}>{user?.name}</Text>
-                  <Text style={{ fontSize: 12, color: '#94A3B8', marginTop: 1 }}>{user?.email}</Text>
                   <Text style={{ fontSize: 11.5, fontWeight: '800', color: '#34D399', marginTop: 4 }}>
                     {activeRole} • {lang === 'bn' ? 'প্রোফাইল ও সেটিংস সম্পাদনা' : 'Edit Profile & Settings'}
                   </Text>
@@ -2989,6 +3123,88 @@ function MainApp() {
           </View>
         </Modal>
 
+        {/* Notifications Modal */}
+        <Modal visible={notificationsOpen} animationType="slide" onRequestClose={() => setNotificationsOpen(false)}>
+          <SafeScreen backgroundColor={colors.bg}>
+            <View style={[styles.header, { backgroundColor: colors.card, borderBottomColor: colors.border }]}>
+              <TouchableOpacity
+                onPress={() => setNotificationsOpen(false)}
+                style={{ width: 34, height: 34, borderRadius: 17, backgroundColor: colors.bg, alignItems: 'center', justifyContent: 'center' }}
+              >
+                <Ionicons name="arrow-back" size={18} color={colors.text} />
+              </TouchableOpacity>
+              <Text style={[styles.headerTitle, { color: colors.text, flex: 1, marginLeft: 10 }]}>
+                {lang === 'bn' ? 'বিজ্ঞপ্তি (Notifications)' : 'Notifications'}
+              </Text>
+              {unreadNotifCount > 0 && activeRoom && (
+                <TouchableOpacity
+                  onPress={async () => {
+                    try {
+                      await apiFetch(`/api/rooms/${activeRoom.id}/notifications/read-all`, { method: 'POST' });
+                      setUnreadNotifCount(0);
+                      setNotificationsList((prev) => prev.map((n) => ({ ...n, is_read: 1 })));
+                    } catch {}
+                  }}
+                  style={{ paddingHorizontal: 10, paddingVertical: 6, borderRadius: 10, backgroundColor: colors.primarySoft }}
+                >
+                  <Text style={{ fontSize: 11.5, fontWeight: '800', color: colors.primary }}>
+                    {lang === 'bn' ? 'সব পঠিত' : 'Mark all read'}
+                  </Text>
+                </TouchableOpacity>
+              )}
+            </View>
+            <ScrollView contentContainerStyle={styles.scrollPad}>
+              {loadingNotifs ? (
+                <ActivityIndicator size="large" color={colors.primary} style={{ marginTop: 40 }} />
+              ) : notificationsList.length === 0 ? (
+                <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border, padding: 28, alignItems: 'center', gap: 8 }]}>
+                  <Ionicons name="notifications-off-outline" size={34} color={colors.textMuted} />
+                  <Text style={{ fontSize: 14, fontWeight: '700', color: colors.textMuted }}>
+                    {lang === 'bn' ? 'কোনো বিজ্ঞপ্তি নেই' : 'No notifications yet'}
+                  </Text>
+                </View>
+              ) : (
+                notificationsList.map((n: any) => {
+                  const isUnread = !n.is_read;
+                  return (
+                    <TouchableOpacity
+                      key={n.id}
+                      onPress={async () => {
+                        if (isUnread && activeRoom) {
+                          try {
+                            await apiFetch(`/api/rooms/${activeRoom.id}/notifications/${n.id}/read`, { method: 'POST' });
+                            setNotificationsList((prev) => prev.map((item) => (item.id === n.id ? { ...item, is_read: 1 } : item)));
+                            setUnreadNotifCount((c) => Math.max(0, c - 1));
+                          } catch {}
+                        }
+                      }}
+                      style={[
+                        styles.card,
+                        {
+                          backgroundColor: isUnread ? (themeMode === 'dark' ? '#0F2A1D' : '#F0FDF4') : colors.card,
+                          borderColor: isUnread ? '#86EFAC' : colors.border,
+                          padding: 14,
+                          gap: 4,
+                        },
+                      ]}
+                    >
+                      <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                        <Text style={{ fontSize: 13.5, fontWeight: '800', color: colors.text, flex: 1 }}>
+                          {lang === 'bn' ? n.title_bn : n.title_en}
+                        </Text>
+                        {isUnread && <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: '#0A7B3E' }} />}
+                      </View>
+                      <Text style={{ fontSize: 12.5, color: colors.textMuted, lineHeight: 18 }}>
+                        {lang === 'bn' ? n.message_bn : n.message_en}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })
+              )}
+            </ScrollView>
+          </SafeScreen>
+        </Modal>
+
         {/* Logged-in User Personal Profile & Settings Modal */}
         <Modal visible={profileModalOpen} animationType="slide" onRequestClose={() => setProfileModalOpen(false)}>
           <SafeScreen backgroundColor={colors.bg}>
@@ -3006,16 +3222,23 @@ function MainApp() {
 
             <ScrollView contentContainerStyle={styles.scrollPad}>
               <View style={{ alignItems: 'center', marginBottom: 18 }}>
-                {editProfilePic ? (
-                  <Image source={{ uri: editProfilePic }} style={{ width: 84, height: 84, borderRadius: 42, borderWidth: 2, borderColor: '#06203B' }} />
-                ) : (
-                  <View style={{ width: 84, height: 84, borderRadius: 42, backgroundColor: '#06203B', alignItems: 'center', justifyContent: 'center' }}>
-                    <Text style={{ fontSize: 32, fontWeight: '800', color: '#FFFFFF' }}>
-                      {(editProfileName || user?.name || 'U').slice(0, 1).toUpperCase()}
-                    </Text>
+                <TouchableOpacity onPress={handlePickProfilePhoto} activeOpacity={0.8} style={{ position: 'relative' }}>
+                  {editProfilePic ? (
+                    <Image source={{ uri: editProfilePic }} style={{ width: 88, height: 88, borderRadius: 44, borderWidth: 2, borderColor: '#06203B' }} />
+                  ) : (
+                    <View style={{ width: 88, height: 88, borderRadius: 44, backgroundColor: '#06203B', alignItems: 'center', justifyContent: 'center' }}>
+                      <Text style={{ fontSize: 32, fontWeight: '800', color: '#FFFFFF' }}>
+                        {(editProfileName || user?.name || 'U').slice(0, 1).toUpperCase()}
+                      </Text>
+                    </View>
+                  )}
+                  <View style={{ position: 'absolute', bottom: 0, right: 0, width: 28, height: 28, borderRadius: 14, backgroundColor: '#0A7B3E', borderWidth: 2, borderColor: '#FFFFFF', alignItems: 'center', justifyContent: 'center' }}>
+                    <Ionicons name="camera" size={14} color="#FFFFFF" />
                   </View>
-                )}
-                <Text style={{ fontWeight: '800', fontSize: 15.5, color: colors.text, marginTop: 10 }}>{user?.email}</Text>
+                </TouchableOpacity>
+                <Text style={{ fontWeight: '800', fontSize: 16.5, color: colors.text, marginTop: 10 }}>
+                  {editProfileName || user?.name}
+                </Text>
                 <View style={{ backgroundColor: '#DCFCE7', paddingHorizontal: 12, paddingVertical: 4, borderRadius: 12, marginTop: 6 }}>
                   <Text style={{ fontSize: 11.5, fontWeight: '800', color: '#0A7B3E' }}>
                     {lang === 'bn' ? `বর্তমান রোল: ${activeRole}` : `Current Role: ${activeRole}`}
@@ -3036,16 +3259,17 @@ function MainApp() {
                 />
 
                 <Text style={{ fontSize: 12, fontWeight: '700', color: colors.textMuted }}>
-                  {lang === 'bn' ? 'প্রোফাইল ছবির URL (ঐচ্ছিক)' : 'Profile Photo URL (optional)'}
+                  {lang === 'bn' ? 'প্রোফাইল ছবি' : 'Profile Photo'}
                 </Text>
-                <TextInput
-                  value={editProfilePic}
-                  onChangeText={setEditProfilePic}
-                  autoCapitalize="none"
-                  placeholder="https://..."
-                  placeholderTextColor={colors.textMuted}
-                  style={[styles.inputBox, { backgroundColor: colors.bg, borderColor: colors.border, color: colors.text }]}
-                />
+                <TouchableOpacity
+                  onPress={handlePickProfilePhoto}
+                  style={[styles.modalBtn, { backgroundColor: colors.bg, borderWidth: 1, borderColor: colors.border, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, paddingVertical: 12 }]}
+                >
+                  <Ionicons name="image-outline" size={18} color="#0A7B3E" />
+                  <Text style={{ color: colors.text, fontWeight: '700', fontSize: 13 }}>
+                    {lang === 'bn' ? 'ফোন থেকে ছবি পরিবর্তন করুন' : 'Choose Photo from Phone'}
+                  </Text>
+                </TouchableOpacity>
 
                 <Text style={{ fontSize: 12, fontWeight: '700', color: colors.textMuted }}>
                   {lang === 'bn' ? 'পছন্দের ভাষা ও থিম' : 'Language & Theme'}

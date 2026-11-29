@@ -61,6 +61,8 @@ import {
   markAllNotificationsRead,
   generateRoomReport,
   generateRoomDashboard,
+  upsertRoomPushToken,
+  getRoomPushTokens,
   type RoleType,
   type SlotType,
   type EventType,
@@ -82,7 +84,7 @@ import {
   idempotencyGuard,
   requireRecentReauth,
 } from '../middleware.js';
-import { purgeDemoDataFromSqliteAndFirestore } from '../firebaseAdmin.js';
+import { purgeDemoDataFromSqliteAndFirestore, sendExpoPushNotifications } from '../firebaseAdmin.js';
 import {
   createMemberInvite,
   listRoomInvites,
@@ -1491,6 +1493,18 @@ router.post(
         todayYMD
       );
 
+      if (!deduplicated) {
+        const slotBn =
+          booking.slot === 'DAY' ? 'দিন' : booking.slot === 'NIGHT' ? 'রাত' : 'দিন ও রাত';
+        const tokens = getRoomPushTokens(req.room!.id);
+        void sendExpoPushNotifications(
+          tokens,
+          `নতুন বুকিং: ${req.room!.name}`,
+          `${booking.customer_name || 'নতুন গ্রাহক'} • ${booking.event_date} (${slotBn})`,
+          { roomId: req.room!.id, bookingId: booking.id, type: 'NEW_BOOKING' }
+        );
+      }
+
       res.status(deduplicated ? 200 : 201).json({
         success: true,
         deduplicated,
@@ -2272,6 +2286,30 @@ router.post(
   requireRoomMember,
   (req: Request, res: Response) => {
     markAllNotificationsRead(req.room!.id, req.user!.id, req.roomMember!.role);
+    res.json({ success: true });
+  }
+);
+
+router.post(
+  '/:roomId/push-token',
+  requireAuth,
+  requireRoomMember,
+  (req: Request, res: Response) => {
+    const schema = z.object({
+      token: z.string().min(10).max(300),
+      platform: z.string().max(40).optional(),
+    });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'VALIDATION_FAILED' });
+      return;
+    }
+    upsertRoomPushToken(
+      req.room!.id,
+      req.user!.id,
+      parsed.data.token,
+      parsed.data.platform
+    );
     res.json({ success: true });
   }
 );

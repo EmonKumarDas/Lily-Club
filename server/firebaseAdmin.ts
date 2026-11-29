@@ -488,6 +488,12 @@ export async function syncAllSqliteToFirestore(
         'notifications',
         notifs.map((n) => ({ id: String(n.id), data: n }))
       );
+
+      const pushTokens = sqliteDb.prepare('SELECT * FROM push_tokens').all() as any[];
+      synced.push_tokens = await writeDocs(
+        'push_tokens',
+        pushTokens.map((p) => ({ id: String(p.id), data: p }))
+      );
     } catch { }
   } catch (err: any) {
     console.error('[Firebase Full Sync Error]:', err.message);
@@ -645,10 +651,63 @@ export async function hydrateSqliteFromFirestore(sqliteDb: any): Promise<{ resto
 
     const notifs = await readDocs('notifications');
     restored.notifications = upsertTable('notifications', notifs.map((n) => n.data));
+
+    const pushTokens = await readDocs('push_tokens');
+    restored.push_tokens = upsertTable(
+      'push_tokens',
+      pushTokens.map((p) => ({ ...p.data, user_id: remapUid(p.data.user_id) }))
+    );
   } finally {
     sqliteDb.exec('PRAGMA foreign_keys = ON');
   }
 
   console.log('[Firebase] Hydrated SQLite from Cloud Firestore:', restored);
   return { restored, enabled: true };
+}
+
+/**
+ * Sends background & foreground push notifications via Expo Push Service
+ * to all registered devices in a room. Never throws.
+ */
+export async function sendExpoPushNotifications(
+  tokens: string[],
+  title: string,
+  body: string,
+  data?: Record<string, any>
+): Promise<void> {
+  if (process.env.NODE_TEST_CONTEXT || process.argv.includes('--test')) return;
+  const validTokens = Array.from(
+    new Set(
+      tokens.filter(
+        (t) =>
+          typeof t === 'string' &&
+          (t.startsWith('ExponentPushToken[') || t.startsWith('ExpoPushToken['))
+      )
+    )
+  );
+  if (validTokens.length === 0) return;
+
+  for (let i = 0; i < validTokens.length; i += 100) {
+    const chunk = validTokens.slice(i, i + 100).map((to) => ({
+      to,
+      sound: 'default',
+      priority: 'high',
+      title,
+      body,
+      data: data || {},
+    }));
+    try {
+      await fetch('https://exp.host/--/api/v2/push/send', {
+        method: 'POST',
+        headers: {
+          Accept: 'application/json',
+          'Accept-encoding': 'gzip, deflate',
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(chunk),
+      });
+    } catch (err: any) {
+      console.warn('[Push Send Error]:', err?.message);
+    }
+  }
 }
