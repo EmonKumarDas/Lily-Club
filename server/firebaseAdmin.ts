@@ -313,7 +313,7 @@ export async function syncAllSqliteToFirestore(
 
     // 1. Users (+ ensure each user exists in Firebase Authentication)
     const users = sqliteDb
-      .prepare('SELECT id, email, name, picture, preferred_language, created_at, updated_at FROM users')
+      .prepare('SELECT id, google_id, email, name, picture, preferred_language, created_at, updated_at FROM users')
       .all() as any[];
     synced.users = await writeDocs(
       'users',
@@ -534,7 +534,9 @@ export async function hydrateSqliteFromFirestore(sqliteDb: any): Promise<{ resto
       try {
         sqliteDb.prepare(`INSERT OR REPLACE INTO ${tableName} (${keys.join(', ')}) VALUES (${placeholders})`).run(...values);
         count++;
-      } catch { }
+      } catch (err: any) {
+        console.warn(`[Firebase Hydrate] Failed ${tableName} row:`, err?.message);
+      }
     }
     return count;
   };
@@ -562,7 +564,12 @@ export async function hydrateSqliteFromFirestore(sqliteDb: any): Promise<{ resto
         }
         emailToCanonicalId.set(email, uid);
       }
-      canonicalUsers.push(u.data);
+      canonicalUsers.push({
+        ...u.data,
+        id: uid,
+        email: email || `${uid}@member.lilycc.local`,
+        google_id: u.data.google_id || `restored-${uid}`,
+      });
     }
     const remapUid = (uid: any) => {
       const s = String(uid || '');
@@ -579,7 +586,7 @@ export async function hydrateSqliteFromFirestore(sqliteDb: any): Promise<{ resto
       rooms.map((r) => ({
         ...r.data,
         created_by_user_id: remapUid(r.data.created_by_user_id),
-        join_code: secretMap.get(r.id) || r.data.join_code || '',
+        join_code: secretMap.get(r.id) || r.data.join_code || `R-${String(r.id).slice(0, 8)}`,
       }))
     );
 

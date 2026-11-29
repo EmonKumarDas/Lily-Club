@@ -176,7 +176,7 @@ app.get('/api/health', (_req: Request, res: Response) => {
     environment: liveCfg.APP_ENV,
     firebaseProjectId: getFirebaseProjectId(),
     firebaseEnabled: isFirestoreEnabled(),
-    serverRevision: '2026-11-29-full-persist-v3',
+    serverRevision: '2026-11-30-users-googleid-v4',
     minSupportedVersion: liveCfg.APP_MIN_SUPPORTED_VERSION,
     latestVersion: liveCfg.APP_LATEST_VERSION,
     updateUrl: liveCfg.APP_UPDATE_URL,
