@@ -82,6 +82,7 @@ import {
   idempotencyGuard,
   requireRecentReauth,
 } from '../middleware.js';
+import { purgeDemoDataFromSqliteAndFirestore } from '../firebaseAdmin.js';
 import {
   createMemberInvite,
   listRoomInvites,
@@ -2292,13 +2293,24 @@ router.get(
   }
 );
 
-// Seed Part 2/3/4 Demo Data (Owner and Manager)
+// Demo data seeding is permanently disabled outside automated tests
 router.post(
   '/:roomId/demo-data/seed',
   requireAuth,
   requireRoomMember,
   requireRole(['OWNER', 'MANAGER']),
   (req: Request, res: Response) => {
+    const isTest = Boolean(process.env.NODE_TEST_CONTEXT || process.argv.includes('--test'));
+    if (!isTest) {
+      res.status(410).json({
+        success: false,
+        error: 'DEMO_DATA_DISABLED',
+        messageBn: 'ডেমো ডেটা লোড করা বন্ধ করা হয়েছে।',
+        messageEn: 'Demo data seeding has been permanently disabled.',
+      });
+      return;
+    }
+
     const clientIp = (req.headers['x-forwarded-for'] as string) || req.socket.remoteAddress;
     const todayYMD = getTodayDhakaYMD();
     const counts = seedPart2DemoData(
@@ -2328,7 +2340,7 @@ router.delete(
   requireAuth,
   requireRoomMember,
   requireRole(['OWNER', 'MANAGER']),
-  (req: Request, res: Response) => {
+  async (req: Request, res: Response) => {
     const clientIp = (req.headers['x-forwarded-for'] as string) || req.socket.remoteAddress;
     const counts = clearPart2DemoData(req.room!.id, {
       userId: req.user!.id,
@@ -2336,6 +2348,7 @@ router.delete(
       name: req.user!.name,
       ip: clientIp,
     });
+    await purgeDemoDataFromSqliteAndFirestore(getDb());
 
     res.json({
       success: true,

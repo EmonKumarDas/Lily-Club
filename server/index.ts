@@ -7,7 +7,7 @@ import fs from 'fs';
 import { validateConfig, getConfig } from './config.js';
 import { getDb, closeDb } from './db.js';
 import { ensureMemberAuthTables } from './memberAuth.js';
-import { isFirestoreEnabled, getFirebaseProjectId, syncAllSqliteToFirestore, hydrateSqliteFromFirestore } from './firebaseAdmin.js';
+import { isFirestoreEnabled, getFirebaseProjectId, syncAllSqliteToFirestore, hydrateSqliteFromFirestore, purgeDemoDataFromSqliteAndFirestore } from './firebaseAdmin.js';
 import { csrfProtection, enforceMinClientVersion, idempotencyGuard } from './middleware.js';
 import authRoutes from './routes/authRoutes.js';
 import roomRoutes from './routes/roomRoutes.js';
@@ -202,7 +202,9 @@ if (!process.env.NODE_TEST_CONTEXT && !process.argv.includes('--test')) {
     console.log(`[LilyCC Server] Running in ${config.APP_ENV} mode on port ${config.PORT} (0.0.0.0)`);
     console.log(`[LilyCC Server] Public App URL: ${config.PUBLIC_APP_URL}`);
     ensureMemberAuthTables();
-    void hydrateSqliteFromFirestore(getDb()).then(() => syncAllSqliteToFirestore(getDb()));
+    void hydrateSqliteFromFirestore(getDb())
+      .then(() => purgeDemoDataFromSqliteAndFirestore(getDb()))
+      .then(() => syncAllSqliteToFirestore(getDb()));
   });
 }
 

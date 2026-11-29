@@ -31,8 +31,9 @@ import {
   checkAuthLockout,
   GENERIC_AUTH_ERROR,
 } from '../memberAuth.js';
-import { createSession } from '../db.js';
+import { createSession, getDb } from '../db.js';
 import { SESSION_COOKIE_NAME, CSRF_COOKIE_NAME, getSessionCookieOptions, getCsrfCookieOptions } from '../auth.js';
+import { syncUserToFirebaseAuth, syncAllSqliteToFirestore } from '../firebaseAdmin.js';
 
 const router = Router();
 
@@ -101,6 +102,8 @@ router.get('/google/callback', async (req: Request, res: Response) => {
       picture: profile.picture,
     });
     bindSessionDeviceAndReauth(session.id, { reauthAt: Date.now() });
+    void syncUserToFirebaseAuth(user);
+    void syncAllSqliteToFirestore(getDb());
 
     // Check existing rooms for user (signing in proves identity ONLY; grants zero access without active membership)
     const rooms = getUserRooms(user.id);

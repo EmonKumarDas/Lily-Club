@@ -1,12 +1,15 @@
 import { initializeApp as initAdminApp, getApps as getAdminApps, cert, applicationDefault, type App as AdminApp } from 'firebase-admin/app';
 import { getFirestore as getAdminFirestore, FieldValue, type Firestore as AdminFirestore } from 'firebase-admin/firestore';
+import { getAuth as getAdminAuth } from 'firebase-admin/auth';
 import fs from 'fs';
 import path from 'path';
 import { getConfig } from './config.js';
 
+let adminApp: AdminApp | null = null;
 let adminDb: AdminFirestore | null = null;
 let initAttempted = false;
 let mode: 'admin' | 'none' = 'none';
+const syncedAuthEmails = new Set<string>();
 
 function findServiceAccountPath(): string | null {
   const candidates = [
@@ -41,6 +44,7 @@ async function ensureFirebaseBackend(): Promise<'admin' | 'none'> {
             projectId: serviceAccount.project_id || process.env.FIREBASE_PROJECT_ID,
           });
         }
+        adminApp = app;
         adminDb = getAdminFirestore(app);
         adminDb.settings({ ignoreUndefinedProperties: true });
         mode = 'admin';
@@ -54,6 +58,7 @@ async function ensureFirebaseBackend(): Promise<'admin' | 'none'> {
             projectId: serviceAccount.project_id || process.env.FIREBASE_PROJECT_ID,
           });
         }
+        adminApp = app;
         adminDb = getAdminFirestore(app);
         adminDb.settings({ ignoreUndefinedProperties: true });
         mode = 'admin';
@@ -67,6 +72,7 @@ async function ensureFirebaseBackend(): Promise<'admin' | 'none'> {
             projectId: process.env.FIREBASE_PROJECT_ID || process.env.GOOGLE_CLOUD_PROJECT,
           });
         }
+        adminApp = app;
         adminDb = getAdminFirestore(app);
         adminDb.settings({ ignoreUndefinedProperties: true });
         mode = 'admin';
@@ -91,6 +97,135 @@ export function isFirestoreEnabled(): boolean {
 
 export function getFirebaseProjectId(): string {
   return (process.env.FIREBASE_PROJECT_ID || '').trim() || 'unconfigured';
+}
+
+/**
+ * Ensures a Google/app user exists in Firebase Authentication so they appear
+ * in the Firebase Console Authentication -> Users list.
+ */
+export async function syncUserToFirebaseAuth(user: {
+  id: string;
+  email: string;
+  name?: string | null;
+  picture?: string | null;
+}): Promise<void> {
+  const email = (user.email || '').trim().toLowerCase();
+  if (!email || !email.includes('@')) return;
+
+  const activeMode = await ensureFirebaseBackend();
+  if (activeMode !== 'admin' || !adminApp) return;
+
+  try {
+    const auth = getAdminAuth(adminApp);
+    const displayName = (user.name || '').trim() || undefined;
+    const photoURL =
+      user.picture && /^https?:\/\//i.test(user.picture) ? user.picture : undefined;
+
+    try {
+      const existing = await auth.getUserByEmail(email);
+      const needsUpdate =
+        (displayName && existing.displayName !== displayName) ||
+        (photoURL && existing.photoURL !== photoURL);
+      if (needsUpdate) {
+        await auth.updateUser(existing.uid, {
+          ...(displayName ? { displayName } : {}),
+          ...(photoURL ? { photoURL } : {}),
+        });
+      }
+      syncedAuthEmails.add(email);
+    } catch (err: any) {
+      if (err?.code === 'auth/user-not-found') {
+        try {
+          await auth.createUser({
+            uid: String(user.id),
+            email,
+            emailVerified: true,
+            ...(displayName ? { displayName } : {}),
+            ...(photoURL ? { photoURL } : {}),
+          });
+        } catch (createErr: any) {
+          if (createErr?.code === 'auth/uid-already-exists') {
+            await auth.createUser({
+              email,
+              emailVerified: true,
+              ...(displayName ? { displayName } : {}),
+              ...(photoURL ? { photoURL } : {}),
+            });
+          } else {
+            throw createErr;
+          }
+        }
+        syncedAuthEmails.add(email);
+        console.log(`[Firebase Auth] Created user record for ${email}`);
+      } else {
+        console.warn(`[Firebase Auth] Lookup failed for ${email}:`, err?.message);
+      }
+    }
+  } catch (err: any) {
+    console.warn('[Firebase Auth] Sync error:', err?.message);
+  }
+}
+
+/**
+ * Permanently removes all demo records (`is_demo = 1` / `is_demo = true`)
+ * from both SQLite and Cloud Firestore so deleted demo data never returns.
+ */
+export async function purgeDemoDataFromSqliteAndFirestore(
+  sqliteDb: any
+): Promise<{ sqliteDeleted: number; firestoreDeleted: number }> {
+  let sqliteDeleted = 0;
+  try {
+    const tables = ['payments', 'expenses', 'bookings', 'customers', 'halls'];
+    for (const table of tables) {
+      try {
+        const res = sqliteDb.prepare(`DELETE FROM ${table} WHERE is_demo = 1`).run();
+        sqliteDeleted += Number(res?.changes || 0);
+      } catch {
+        // Ignore if table or column does not exist
+      }
+    }
+  } catch (err: any) {
+    console.warn('[Demo Purge] SQLite purge error:', err?.message);
+  }
+
+  let firestoreDeleted = 0;
+  const activeMode = await ensureFirebaseBackend();
+  if (activeMode === 'admin' && adminDb) {
+    const dbRef = adminDb;
+    const collections = ['payments', 'expenses', 'bookings', 'customers', 'halls'];
+    for (const col of collections) {
+      for (const val of [1, true] as const) {
+        try {
+          const snap = await dbRef.collection(col).where('is_demo', '==', val).get();
+          if (snap.empty) continue;
+          let batch = dbRef.batch();
+          let count = 0;
+          for (const docSnap of snap.docs) {
+            batch.delete(docSnap.ref);
+            if (col === 'bookings') {
+              batch.delete(dbRef.collection('booking_financials').doc(docSnap.id));
+            }
+            count++;
+            firestoreDeleted++;
+            if (count % 400 === 0) {
+              await batch.commit();
+              batch = dbRef.batch();
+            }
+          }
+          if (count % 400 !== 0) await batch.commit();
+        } catch (err: any) {
+          console.warn(`[Demo Purge] Firestore ${col} error:`, err?.message);
+        }
+      }
+    }
+  }
+
+  if (sqliteDeleted > 0 || firestoreDeleted > 0) {
+    console.log(
+      `[Demo Purge] Removed demo data: SQLite=${sqliteDeleted}, Firestore=${firestoreDeleted}`
+    );
+  }
+  return { sqliteDeleted, firestoreDeleted };
 }
 
 /**
@@ -148,7 +283,7 @@ export async function syncAllSqliteToFirestore(
     );
     synced.app_config = 1;
 
-    // 1. Users
+    // 1. Users (+ ensure each user exists in Firebase Authentication)
     const users = sqliteDb
       .prepare('SELECT id, email, name, picture, preferred_language, created_at, updated_at FROM users')
       .all() as any[];
@@ -156,6 +291,12 @@ export async function syncAllSqliteToFirestore(
       'users',
       users.map((u) => ({ id: String(u.id), data: u }))
     );
+    for (const u of users) {
+      const email = String(u.email || '').trim().toLowerCase();
+      if (email && !syncedAuthEmails.has(email)) {
+        await syncUserToFirebaseAuth(u);
+      }
+    }
 
     // 2. Rooms (WITHOUT join_code) + Room Secrets (ONLY join_code for Owner)
     const rooms = sqliteDb.prepare('SELECT * FROM rooms').all() as any[];
@@ -189,22 +330,22 @@ export async function syncAllSqliteToFirestore(
       members.map((m) => ({ id: `${m.room_id}_${m.user_id}`, data: m }))
     );
 
-    // 4. Halls
-    const halls = sqliteDb.prepare('SELECT * FROM halls').all() as any[];
+    // 4. Halls (never sync demo rows)
+    const halls = sqliteDb.prepare('SELECT * FROM halls WHERE COALESCE(is_demo, 0) = 0').all() as any[];
     synced.halls = await writeDocs(
       'halls',
       halls.map((h) => ({ id: String(h.id), data: { ...h, is_deleted: Boolean(h.is_deleted) } }))
     );
 
-    // 5. Customers (sensitive fields stay encrypted/masked as stored in SQLite)
-    const customers = sqliteDb.prepare('SELECT * FROM customers').all() as any[];
+    // 5. Customers (sensitive fields stay encrypted/masked as stored in SQLite; never sync demo rows)
+    const customers = sqliteDb.prepare('SELECT * FROM customers WHERE COALESCE(is_demo, 0) = 0').all() as any[];
     synced.customers = await writeDocs(
       'customers',
       customers.map((c) => ({ id: String(c.id), data: { ...c, is_deleted: Boolean(c.is_deleted) } }))
     );
 
-    // 6. Bookings (operational fields ONLY) + Booking Financials (Manager/Owner only)
-    const bookings = sqliteDb.prepare('SELECT * FROM bookings').all() as any[];
+    // 6. Bookings (operational fields ONLY) + Booking Financials (Manager/Owner only; never sync demo rows)
+    const bookings = sqliteDb.prepare('SELECT * FROM bookings WHERE COALESCE(is_demo, 0) = 0').all() as any[];
     synced.bookings = await writeDocs(
       'bookings',
       bookings.map((b) => {
@@ -248,15 +389,15 @@ export async function syncAllSqliteToFirestore(
       }))
     );
 
-    // 7. Payments (Manager/Owner only)
-    const payments = sqliteDb.prepare('SELECT * FROM payments').all() as any[];
+    // 7. Payments (Manager/Owner only; never sync demo rows)
+    const payments = sqliteDb.prepare('SELECT * FROM payments WHERE COALESCE(is_demo, 0) = 0').all() as any[];
     synced.payments = await writeDocs(
       'payments',
       payments.map((p) => ({ id: String(p.id), data: p }))
     );
 
-    // 8. Expenses (Manager/Owner read; Staff create only when allow_staff_costs == true)
-    const expenses = sqliteDb.prepare('SELECT * FROM expenses').all() as any[];
+    // 8. Expenses (Manager/Owner read; Staff create only when allow_staff_costs == true; never sync demo rows)
+    const expenses = sqliteDb.prepare('SELECT * FROM expenses WHERE COALESCE(is_demo, 0) = 0').all() as any[];
     synced.expenses = await writeDocs(
       'expenses',
       expenses.map((e) => ({
