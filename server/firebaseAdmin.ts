@@ -543,18 +543,51 @@ export async function hydrateSqliteFromFirestore(sqliteDb: any): Promise<{ resto
   sqliteDb.exec('PRAGMA foreign_keys = OFF');
   try {
     const users = await readDocs('users');
-    restored.users = upsertTable('users', users.map((u) => u.data));
+    // Consolidate any historical duplicate user IDs that share the same email
+    // (caused by earlier cold-start logins before hydration finished).
+    const emailToCanonicalId = new Map<string, string>();
+    const dupUserIdToCanonical = new Map<string, string>();
+    const sortedUsers = [...users].sort(
+      (a, b) => Number(a.data.created_at || 0) - Number(b.data.created_at || 0)
+    );
+    const canonicalUsers: Record<string, any>[] = [];
+    for (const u of sortedUsers) {
+      const email = String(u.data.email || '').trim().toLowerCase();
+      const uid = String(u.data.id || u.id);
+      if (email) {
+        const existingId = emailToCanonicalId.get(email);
+        if (existingId && existingId !== uid) {
+          dupUserIdToCanonical.set(uid, existingId);
+          continue;
+        }
+        emailToCanonicalId.set(email, uid);
+      }
+      canonicalUsers.push(u.data);
+    }
+    const remapUid = (uid: any) => {
+      const s = String(uid || '');
+      return dupUserIdToCanonical.get(s) || s;
+    };
+
+    restored.users = upsertTable('users', canonicalUsers);
 
     const rooms = await readDocs('rooms');
     const secrets = await readDocs('room_secrets');
     const secretMap = new Map(secrets.map((s) => [s.id, s.data.join_code]));
     restored.rooms = upsertTable(
       'rooms',
-      rooms.map((r) => ({ ...r.data, join_code: secretMap.get(r.id) || r.data.join_code || '' }))
+      rooms.map((r) => ({
+        ...r.data,
+        created_by_user_id: remapUid(r.data.created_by_user_id),
+        join_code: secretMap.get(r.id) || r.data.join_code || '',
+      }))
     );
 
     const members = await readDocs('memberships');
-    restored.room_members = upsertTable('room_members', members.map((m) => m.data));
+    restored.room_members = upsertTable(
+      'room_members',
+      members.map((m) => ({ ...m.data, user_id: remapUid(m.data.user_id) }))
+    );
 
     const halls = (await readDocs('halls')).filter((h) => !isDemoRecord(h.data));
     restored.halls = upsertTable('halls', halls.map((h) => h.data));
@@ -586,7 +619,10 @@ export async function hydrateSqliteFromFirestore(sqliteDb: any): Promise<{ resto
     restored.member_credentials = upsertTable('member_credentials', creds.map((c) => c.data));
 
     const sessions = await readDocs('sessions');
-    restored.sessions = upsertTable('sessions', sessions.map((s) => s.data));
+    restored.sessions = upsertTable(
+      'sessions',
+      sessions.map((s) => ({ ...s.data, user_id: remapUid(s.data.user_id) }))
+    );
 
     const slotLocks = await readDocs('booking_slot_locks');
     restored.booking_slot_locks = upsertTable('booking_slot_locks', slotLocks.map((l) => l.data));
