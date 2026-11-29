@@ -24,6 +24,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as SplashScreen from 'expo-splash-screen';
 import * as ImagePicker from 'expo-image-picker';
 import * as Clipboard from 'expo-clipboard';
+import * as Updates from 'expo-updates';
 import NetInfo from '@react-native-community/netinfo';
 import { Ionicons } from '@expo/vector-icons';
 import { LIGHT_COLORS, DARK_COLORS, ThemeMode } from './src/theme';
@@ -36,6 +37,7 @@ import {
   clearAllMobileCachedData,
   generateIdempotencyKey,
   DEFAULT_SERVER_URL,
+  CLIENT_APP_VERSION,
 } from './src/api';
 import {
   formatDualDateFromYMD,
@@ -54,7 +56,197 @@ SplashScreen.preventAutoHideAsync().catch(() => { });
 
 type TabKey = 'home' | 'calendar' | 'bookings' | 'customers' | 'more';
 
+function compareSemver(a: string, b: string): number {
+  const pa = a.split('.').map((n) => parseInt(n, 10) || 0);
+  const pb = b.split('.').map((n) => parseInt(n, 10) || 0);
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+    const da = pa[i] || 0;
+    const db = pb[i] || 0;
+    if (da > db) return 1;
+    if (da < db) return -1;
+  }
+  return 0;
+}
+
 export default function App() {
+  const [updatePopup, setUpdatePopup] = useState<
+    | { kind: 'OTA' }
+    | { kind: 'APK'; version: string; url: string; notesBn?: string; notesEn?: string }
+    | null
+  >(null);
+  const [reloadingUpdate, setReloadingUpdate] = useState(false);
+
+  const checkForAppUpdates = useCallback(async () => {
+    try {
+      if (!__DEV__ && Updates.isEnabled) {
+        const res = await Updates.checkForUpdateAsync();
+        if (res.isAvailable) {
+          await Updates.fetchUpdateAsync();
+          setUpdatePopup({ kind: 'OTA' });
+          return;
+        }
+      }
+    } catch {
+      // Ignore OTA check errors when offline or in dev
+    }
+
+    try {
+      const serverUrl = await getServerUrl();
+      const resp = await fetch(`${serverUrl}/api/health`);
+      if (resp.ok) {
+        const data = await resp.json();
+        if (
+          typeof data?.latestVersion === 'string' &&
+          compareSemver(data.latestVersion, CLIENT_APP_VERSION) > 0 &&
+          typeof data?.updateUrl === 'string' &&
+          data.updateUrl.trim().length > 0
+        ) {
+          setUpdatePopup({
+            kind: 'APK',
+            version: data.latestVersion,
+            url: data.updateUrl.trim(),
+            notesBn: data.releaseNotesBn,
+            notesEn: data.releaseNotesEn,
+          });
+        }
+      }
+    } catch {
+      // Ignore health check errors when offline
+    }
+  }, []);
+
+  useEffect(() => {
+    void checkForAppUpdates();
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state === 'active') {
+        void checkForAppUpdates();
+      }
+    });
+    return () => sub.remove();
+  }, [checkForAppUpdates]);
+
+  const handleApplyUpdate = async () => {
+    if (!updatePopup) return;
+    if (updatePopup.kind === 'OTA') {
+      setReloadingUpdate(true);
+      try {
+        await Updates.reloadAsync();
+      } catch {
+        setReloadingUpdate(false);
+        setUpdatePopup(null);
+      }
+    } else {
+      setUpdatePopup(null);
+      await Linking.openURL(updatePopup.url);
+    }
+  };
+
+  return (
+    <>
+      <MainApp />
+      <Modal
+        visible={Boolean(updatePopup)}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setUpdatePopup(null)}
+      >
+        <View
+          style={{
+            flex: 1,
+            backgroundColor: 'rgba(6, 32, 59, 0.55)',
+            justifyContent: 'center',
+            alignItems: 'center',
+            padding: 24,
+          }}
+        >
+          <View
+            style={{
+              width: '100%',
+              maxWidth: 360,
+              backgroundColor: '#FFFFFF',
+              borderRadius: 20,
+              padding: 22,
+              gap: 12,
+              elevation: 8,
+            }}
+          >
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+              <View
+                style={{
+                  width: 42,
+                  height: 42,
+                  borderRadius: 12,
+                  backgroundColor: '#E8F7EE',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                }}
+              >
+                <Ionicons name="cloud-download-outline" size={22} color="#0A7B3E" />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={{ fontSize: 17, fontWeight: '800', color: '#0F172A' }}>
+                  নতুন আপডেট পাওয়া গেছে!
+                </Text>
+                <Text style={{ fontSize: 12, fontWeight: '600', color: '#64748B' }}>
+                  {updatePopup?.kind === 'APK'
+                    ? `Version ${updatePopup.version}`
+                    : 'New App Update Ready'}
+                </Text>
+              </View>
+            </View>
+
+            <Text style={{ fontSize: 13.5, lineHeight: 20, color: '#334155' }}>
+              {updatePopup?.kind === 'OTA'
+                ? 'অ্যাপের নতুন ফিচার ও উন্নতি ডাউনলোড হয়েছে। এখনই রিস্টার্ট করে আপডেটটি চালু করুন।'
+                : updatePopup?.notesBn ||
+                  'অ্যাপের নতুন সংস্করণ প্রকাশিত হয়েছে। অনুগ্রহ করে আপডেট করুন।'}
+            </Text>
+
+            <View style={{ flexDirection: 'row', gap: 10, marginTop: 4 }}>
+              <TouchableOpacity
+                onPress={() => setUpdatePopup(null)}
+                disabled={reloadingUpdate}
+                style={{
+                  flex: 1,
+                  paddingVertical: 12,
+                  borderRadius: 12,
+                  backgroundColor: '#F1F5F9',
+                  alignItems: 'center',
+                }}
+              >
+                <Text style={{ fontSize: 13.5, fontWeight: '700', color: '#475569' }}>
+                  পরে
+                </Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                onPress={handleApplyUpdate}
+                disabled={reloadingUpdate}
+                style={{
+                  flex: 1.4,
+                  paddingVertical: 12,
+                  borderRadius: 12,
+                  backgroundColor: '#0A7B3E',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                }}
+              >
+                {reloadingUpdate ? (
+                  <ActivityIndicator size="small" color="#FFFFFF" />
+                ) : (
+                  <Text style={{ fontSize: 13.5, fontWeight: '800', color: '#FFFFFF' }}>
+                    {updatePopup?.kind === 'OTA' ? 'এখনই আপডেট করুন' : 'ডাউনলোড করুন'}
+                  </Text>
+                )}
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
+    </>
+  );
+}
+
+function MainApp() {
   const { horizontalPad, summaryCardWidth, calCellSize } = useResponsiveLayout();
   const [themeMode, setThemeMode] = useState<ThemeMode>('light'); // Default white mode; persisted Pure Dark supported
   const [lang, setLang] = useState<'bn' | 'en'>('bn');

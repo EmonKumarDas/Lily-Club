@@ -47,6 +47,12 @@
         "projectId": "0ccd6088-a506-4db4-a284-88db7c3e3603"
       }
     },
+    "updates": {
+      "url": "https://u.expo.dev/0ccd6088-a506-4db4-a284-88db7c3e3603"
+    },
+    "runtimeVersion": {
+      "policy": "appVersion"
+    },
     "owner": "emondaa"
   }
 }

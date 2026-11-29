@@ -168,6 +168,9 @@ app.get('/api/health', (_req: Request, res: Response) => {
     serverRevision: '2026-11-29-no-demo-v2',
     minSupportedVersion: liveCfg.APP_MIN_SUPPORTED_VERSION,
     latestVersion: liveCfg.APP_LATEST_VERSION,
+    updateUrl: liveCfg.APP_UPDATE_URL,
+    releaseNotesBn: liveCfg.APP_RELEASE_NOTES_BN,
+    releaseNotesEn: liveCfg.APP_RELEASE_NOTES_EN,
     timestamp: Date.now(),
   });
 });
