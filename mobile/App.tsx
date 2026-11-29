@@ -4127,9 +4127,13 @@ function renderMiniCalendar(
                 return <View key={`e-${wIdx}-${dIdx}`} style={{ flex: 1, height: 42 }} />;
               }
               const ymd = `${ym}-${String(d).padStart(2, '0')}`;
-              const dayB = bookings.filter((b) => b.event_date === ymd);
-              const hasConfirmed = dayB.some((b) => b.status === 'CONFIRMED');
-              const hasTentative = dayB.some((b) => b.status === 'TENTATIVE');
+              const dayB = bookings.filter(
+                (b) => b.event_date === ymd && b.status !== 'CANCELLED' && b.status !== 'NO_SHOW'
+              );
+              const isDayBooked = dayB.some((b) => b.slot === 'DAY' || b.slot === 'FULL');
+              const isNightBooked = dayB.some((b) => b.slot === 'NIGHT' || b.slot === 'FULL');
+              const isFullBooked = isDayBooked && isNightBooked;
+              const isHalfBooked = (isDayBooked || isNightBooked) && !isFullBooked;
               const isSel = selectedDay === ymd;
 
               return (
@@ -4140,31 +4144,48 @@ function renderMiniCalendar(
                     flex: 1,
                     height: 42,
                     borderRadius: 11,
+                    overflow: 'hidden',
                     alignItems: 'center',
                     justifyContent: 'center',
-                    backgroundColor: isSel
-                      ? '#06203B'
-                      : colors.mode === 'dark'
-                      ? colors.bg
-                      : '#F4F6F9',
+                    backgroundColor: 'transparent',
+                    borderWidth: isSel ? 2 : 1,
+                    borderColor: isSel ? '#06203B' : colors.border,
                   }}
                 >
-                  <Text
-                    style={{
-                      fontSize: 13.5,
-                      fontWeight: isSel ? '800' : '700',
-                      color: isSel ? '#FFFFFF' : colors.text,
-                    }}
+                  {/* Top half (Day) & Bottom half (Night) booking color */}
+                  <View
+                    pointerEvents="none"
+                    style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 }}
                   >
-                    {lang === 'bn' ? toBanglaDigits(d) : d}
-                  </Text>
-                  <View style={{ flexDirection: 'row', gap: 3, marginTop: 2, height: 5 }}>
-                    {hasConfirmed && (
-                      <View style={{ width: 5, height: 5, borderRadius: 2.5, backgroundColor: isSel ? '#34D399' : '#0A7B3E' }} />
-                    )}
-                    {hasTentative && (
-                      <View style={{ width: 5, height: 5, borderRadius: 2.5, backgroundColor: isSel ? '#FBBF24' : '#B45309' }} />
-                    )}
+                    <View style={{ flex: 1, backgroundColor: isDayBooked ? '#DC2626' : 'transparent' }} />
+                    <View style={{ flex: 1, backgroundColor: isNightBooked ? '#DC2626' : 'transparent' }} />
+                  </View>
+
+                  <View
+                    style={
+                      isHalfBooked
+                        ? {
+                            backgroundColor: 'rgba(255,255,255,0.9)',
+                            paddingHorizontal: 5,
+                            paddingVertical: 1,
+                            borderRadius: 6,
+                          }
+                        : undefined
+                    }
+                  >
+                    <Text
+                      style={{
+                        fontSize: 13.5,
+                        fontWeight: isSel || isFullBooked || isHalfBooked ? '800' : '700',
+                        color: isFullBooked
+                          ? '#FFFFFF'
+                          : isHalfBooked
+                          ? '#0F172A'
+                          : colors.text,
+                      }}
+                    >
+                      {lang === 'bn' ? toBanglaDigits(d) : d}
+                    </Text>
                   </View>
                 </TouchableOpacity>
               );
@@ -4174,21 +4195,24 @@ function renderMiniCalendar(
       </View>
 
       {/* Legend */}
-      <View style={{ flexDirection: 'row', justifyContent: 'center', gap: 16, paddingTop: 6, borderTopWidth: 1, borderTopColor: colors.border }}>
+      <View style={{ flexDirection: 'row', justifyContent: 'center', gap: 14, paddingTop: 6, borderTopWidth: 1, borderTopColor: colors.border }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
-          <View style={{ width: 7, height: 7, borderRadius: 3.5, backgroundColor: '#0A7B3E' }} />
+          <View style={{ width: 10, height: 10, borderRadius: 3, backgroundColor: '#DC2626' }} />
           <Text style={{ fontSize: 11, fontWeight: '700', color: colors.textMuted }}>
-            {lang === 'bn' ? 'নিশ্চিত' : 'Confirmed'}
+            {lang === 'bn' ? 'সম্পূর্ণ বুকড' : 'Full Booked'}
           </Text>
         </View>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
-          <View style={{ width: 7, height: 7, borderRadius: 3.5, backgroundColor: '#B45309' }} />
+          <View style={{ width: 10, height: 10, borderRadius: 3, overflow: 'hidden', borderWidth: 1, borderColor: colors.border }}>
+            <View style={{ flex: 1, backgroundColor: '#DC2626' }} />
+            <View style={{ flex: 1, backgroundColor: 'transparent' }} />
+          </View>
           <Text style={{ fontSize: 11, fontWeight: '700', color: colors.textMuted }}>
-            {lang === 'bn' ? 'অস্থায়ী' : 'Tentative'}
+            {lang === 'bn' ? 'দিন/রাত বুকড' : 'Day/Night'}
           </Text>
         </View>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
-          <View style={{ width: 7, height: 7, borderRadius: 3.5, backgroundColor: '#CBD5E1' }} />
+          <View style={{ width: 10, height: 10, borderRadius: 3, borderWidth: 1, borderColor: colors.border, backgroundColor: 'transparent' }} />
           <Text style={{ fontSize: 11, fontWeight: '700', color: colors.textMuted }}>
             {lang === 'bn' ? 'খালি' : 'Free'}
           </Text>
