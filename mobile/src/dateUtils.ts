@@ -1,5 +1,13 @@
 const BN_DIGITS = ['০', '১', '২', '৩', '৪', '৫', '৬', '৭', '৮', '৯'];
 
+export function getTodayDhakaYMD(): string {
+  const dhakaNow = new Date(Date.now() + 6 * 60 * 60 * 1000);
+  const y = dhakaNow.getUTCFullYear();
+  const m = String(dhakaNow.getUTCMonth() + 1).padStart(2, '0');
+  const d = String(dhakaNow.getUTCDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
 export function toBanglaDigits(input: string | number): string {
   return String(input).replace(/\d/g, (d) => BN_DIGITS[Number(d)]);
 }

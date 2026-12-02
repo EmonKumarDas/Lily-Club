@@ -13,6 +13,7 @@ interface DatePickerModalProps {
   visible: boolean;
   title: string;
   valueYMD: string;
+  minYMD?: string;
   lang: 'bn' | 'en';
   colors: AppColors;
   onClose: () => void;
@@ -23,6 +24,7 @@ export const DatePickerModal: React.FC<DatePickerModalProps> = ({
   visible,
   title,
   valueYMD,
+  minYMD,
   lang,
   colors,
   onClose,
@@ -69,6 +71,10 @@ export const DatePickerModal: React.FC<DatePickerModalProps> = ({
 
   const monthName =
     lang === 'bn' ? EN_MONTHS_BN[viewMonth - 1] : EN_MONTHS[viewMonth - 1];
+  const viewYM = `${viewYear}-${String(viewMonth).padStart(2, '0')}`;
+  const minYM = minYMD ? minYMD.slice(0, 7) : null;
+  const minYear = minYMD ? Number(minYMD.slice(0, 4)) : null;
+  const canShiftPrev = !minYM || viewYM > minYM;
 
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
@@ -84,7 +90,11 @@ export const DatePickerModal: React.FC<DatePickerModalProps> = ({
 
           {/* Direct Month Name & Year Selector Pills */}
           <View style={[styles.navBar, { backgroundColor: colors.bg, borderColor: colors.border }]}>
-            <TouchableOpacity onPress={() => shiftMonth(-1)} style={styles.arrowBtn}>
+            <TouchableOpacity
+              onPress={() => canShiftPrev && shiftMonth(-1)}
+              disabled={!canShiftPrev}
+              style={[styles.arrowBtn, { opacity: canShiftPrev ? 1 : 0.3 }]}
+            >
               <Text style={{ color: colors.text, fontWeight: '800', fontSize: 16 }}>‹</Text>
             </TouchableOpacity>
 
@@ -152,9 +162,12 @@ export const DatePickerModal: React.FC<DatePickerModalProps> = ({
             <View style={styles.grid3}>
               {(lang === 'bn' ? EN_MONTHS_BN : EN_MONTHS).map((mLbl, idx) => {
                 const active = viewMonth === idx + 1;
+                const candYM = `${viewYear}-${String(idx + 1).padStart(2, '0')}`;
+                const isPastMonth = Boolean(minYM && candYM < minYM);
                 return (
                   <TouchableOpacity
                     key={idx}
+                    disabled={isPastMonth}
                     onPress={() => {
                       setViewMonth(idx + 1);
                       setMode('DAY');
@@ -162,6 +175,7 @@ export const DatePickerModal: React.FC<DatePickerModalProps> = ({
                     style={[
                       styles.gridItem,
                       {
+                        opacity: isPastMonth ? 0.3 : 1,
                         backgroundColor: active ? colors.primary : colors.bg,
                         borderColor: active ? colors.primary : colors.border,
                       },
@@ -187,9 +201,11 @@ export const DatePickerModal: React.FC<DatePickerModalProps> = ({
             <View style={styles.grid3}>
               {Array.from({ length: 15 }, (_, i) => 2021 + i).map((yr) => {
                 const active = viewYear === yr;
+                const isPastYear = Boolean(minYear && yr < minYear);
                 return (
                   <TouchableOpacity
                     key={yr}
+                    disabled={isPastYear}
                     onPress={() => {
                       setViewYear(yr);
                       setMode('DAY');
@@ -197,6 +213,7 @@ export const DatePickerModal: React.FC<DatePickerModalProps> = ({
                     style={[
                       styles.gridItem,
                       {
+                        opacity: isPastYear ? 0.3 : 1,
                         backgroundColor: active ? colors.gold : colors.bg,
                         borderColor: active ? colors.gold : colors.border,
                       },
@@ -232,9 +249,11 @@ export const DatePickerModal: React.FC<DatePickerModalProps> = ({
                   if (!d) return <View key={`empty-${i}`} style={{ width: dayPx, height: dayPx }} />;
                   const ymd = `${viewYear}-${String(viewMonth).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
                   const isSelected = ymd === valueYMD;
+                  const isDisabled = Boolean(minYMD && ymd < minYMD);
                   return (
                     <TouchableOpacity
                       key={ymd}
+                      disabled={isDisabled}
                       onPress={() => {
                         onSelectYMD(ymd);
                         onClose();
@@ -244,6 +263,7 @@ export const DatePickerModal: React.FC<DatePickerModalProps> = ({
                         {
                           width: dayPx,
                           height: dayPx,
+                          opacity: isDisabled ? 0.3 : 1,
                           backgroundColor: isSelected ? colors.primary : colors.bg,
                           borderColor: isSelected ? colors.primary : colors.border,
                         },

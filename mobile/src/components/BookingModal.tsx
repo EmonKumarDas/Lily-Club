@@ -17,7 +17,7 @@ import { SafeScreen } from './ScreenShell';
 import { DatePickerModal } from './DatePickerModal';
 import { AppColors } from '../theme';
 import { apiFetch } from '../api';
-import { formatCurrency, formatDualDateFromYMD } from '../dateUtils';
+import { formatCurrency, formatDualDateFromYMD, getTodayDhakaYMD } from '../dateUtils';
 
 interface BookingModalProps {
   visible: boolean;
@@ -104,6 +104,13 @@ export const BookingModal: React.FC<BookingModalProps> = ({
       );
       return;
     }
+    if (eventDate < getTodayDhakaYMD()) {
+      Alert.alert(
+        lang === 'bn' ? 'অবৈধ তারিখ' : 'Past Date Not Allowed',
+        lang === 'bn' ? 'অতীত তারিখে বুকিং করা যাবে না।' : 'You cannot create a booking on a past date.'
+      );
+      return;
+    }
 
     let resolvedCustomerId = customerId;
     if (customerMode === 'NEW') {
@@ -164,7 +171,6 @@ export const BookingModal: React.FC<BookingModalProps> = ({
           hall_rent: parseFloat(price) || 0,
           advance_amount: parseFloat(advance) || 0,
           status,
-          confirm_past_date: true,
         }),
       });
       onCreated();
@@ -517,6 +523,7 @@ export const BookingModal: React.FC<BookingModalProps> = ({
           visible={datePickerOpen}
           title={lang === 'bn' ? 'অনুষ্ঠানের তারিখ নির্বাচন করুন' : 'Select Event Date'}
           valueYMD={eventDate}
+          minYMD={getTodayDhakaYMD()}
           lang={lang}
           colors={colors}
           onClose={() => setDatePickerOpen(false)}

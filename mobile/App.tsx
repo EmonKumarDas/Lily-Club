@@ -27,6 +27,7 @@ import * as ImagePicker from 'expo-image-picker';
 import * as Clipboard from 'expo-clipboard';
 import * as Updates from 'expo-updates';
 import * as Notifications from 'expo-notifications';
+import { useVideoPlayer, VideoView } from 'expo-video';
 import NetInfo from '@react-native-community/netinfo';
 import { Ionicons } from '@expo/vector-icons';
 import { LIGHT_COLORS, DARK_COLORS, ThemeMode } from './src/theme';
@@ -47,6 +48,7 @@ import {
   formatTime12,
   formatCurrency,
   toBanglaDigits,
+  getTodayDhakaYMD,
   EN_MONTHS,
   EN_MONTHS_BN,
 } from './src/dateUtils';
@@ -258,6 +260,26 @@ export default function App() {
     </>
   );
 }
+
+const VideoSplash: React.FC = () => {
+  const player = useVideoPlayer(require('./assets/splash_animation.mp4'), (p) => {
+    p.loop = false;
+    p.muted = true;
+    p.play();
+  });
+
+  return (
+    <View style={{ flex: 1, backgroundColor: '#FFFFFF' }}>
+      <StatusBar barStyle="dark-content" />
+      <VideoView
+        player={player}
+        style={{ width: '100%', height: '100%' }}
+        contentFit="cover"
+        nativeControls={false}
+      />
+    </View>
+  );
+};
 
 function MainApp() {
   const { horizontalPad, summaryCardWidth, calCellSize } = useResponsiveLayout();
@@ -573,11 +595,12 @@ function MainApp() {
       ])
     ).start();
     (async () => {
-      await loadSession();
-      setTimeout(async () => {
-        setShowSplash(false);
-        await SplashScreen.hideAsync().catch(() => { });
-      }, 1450);
+      await SplashScreen.hideAsync().catch(() => { });
+      await Promise.all([
+        loadSession(),
+        new Promise((resolve) => setTimeout(resolve, 4000)),
+      ]);
+      setShowSplash(false);
     })();
   }, [loadSession, splashScale, splashOpacity, splashPulse]);
 
@@ -682,10 +705,12 @@ function MainApp() {
   }, [activeRoom, calMonthYM, bookings]);
 
   const shiftCalMonth = useCallback((deltaMonths: number) => {
+    const minYM = getTodayDhakaYMD().slice(0, 7);
     setCalMonthYM((prev) => {
       const [y, m] = prev.split('-').map(Number);
       const dt = new Date(Date.UTC(y, m - 1 + deltaMonths, 1));
-      return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, '0')}`;
+      const nextYM = `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, '0')}`;
+      return nextYM < minYM ? minYM : nextYM;
     });
   }, []);
 
@@ -1225,38 +1250,9 @@ function MainApp() {
     actionLockRef.current = false;
   };
 
-  // ==================== 1. ANIMATED SPLASH / FLASH SCREEN WITH OFFICIAL LOGO ====================
+  // ==================== 1. ANIMATED MP4 SPLASH SCREEN ====================
   if (showSplash) {
-    const isDark = themeMode === 'dark';
-    return (
-      <View style={[styles.splashContainer, { backgroundColor: isDark ? '#000000' : '#FFFFFF' }]}>
-        <StatusBar barStyle={isDark ? 'light-content' : 'dark-content'} />
-        <Animated.View
-          style={[
-            styles.splashGlowRing,
-            {
-              backgroundColor: isDark ? '#0B0B0E' : '#F1F9F4',
-              borderColor: isDark ? '#22C55E' : '#C6EBD4',
-              transform: [{ scale: splashPulse }],
-              opacity: splashOpacity,
-            },
-          ]}
-        >
-          <Animated.Image
-            source={require('./assets/logo.png')}
-            style={[styles.splashLogo, { transform: [{ scale: splashScale }] }]}
-            resizeMode="contain"
-          />
-        </Animated.View>
-        <Animated.Text style={[styles.splashTitle, { opacity: splashOpacity }]}>
-          লিলি কমিউনিটি সেন্টার
-        </Animated.Text>
-        <Animated.Text style={[styles.splashSub, { opacity: splashOpacity }]}>
-          Lily Community Center
-        </Animated.Text>
-        <ActivityIndicator size="small" color="#0E8A44" style={{ marginTop: 22 }} />
-      </View>
-    );
+    return <VideoSplash />;
   }
 
   // ==================== REUSABLE OFFLINE BANNER ====================
@@ -2327,7 +2323,11 @@ function MainApp() {
 
               {/* Month Name & Year Direct Picker Bar */}
               <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 10, paddingHorizontal: 12 }]}>
-                <TouchableOpacity onPress={() => shiftCalMonth(-1)} style={{ width: 34, height: 34, borderRadius: 10, backgroundColor: colors.bg, alignItems: 'center', justifyContent: 'center' }}>
+                <TouchableOpacity
+                  onPress={() => shiftCalMonth(-1)}
+                  disabled={calMonthYM <= getTodayDhakaYMD().slice(0, 7)}
+                  style={{ width: 34, height: 34, borderRadius: 10, backgroundColor: colors.bg, alignItems: 'center', justifyContent: 'center', opacity: calMonthYM <= getTodayDhakaYMD().slice(0, 7) ? 0.3 : 1 }}
+                >
                   <Ionicons name="chevron-back" size={18} color={colors.text} />
                 </TouchableOpacity>
 
@@ -2429,9 +2429,11 @@ function MainApp() {
                     <View style={{ gap: 8 }}>
                       {slotOptions.map((opt) => {
                         const isBooked = Boolean(opt.bookedBy);
+                        const isPastDay = selectedCalDay < getTodayDhakaYMD();
                         return (
                           <TouchableOpacity
                             key={opt.key}
+                            disabled={isPastDay && !isBooked}
                             onPress={() => {
                               if (isBooked) {
                                 showToast(
@@ -2441,6 +2443,11 @@ function MainApp() {
                                   'error'
                                 );
                                 setDetailBookingId(opt.bookedBy.id);
+                              } else if (isPastDay) {
+                                showToast(
+                                  lang === 'bn' ? 'অতীত তারিখে বুকিং করা যাবে না।' : 'Cannot book on a past date.',
+                                  'error'
+                                );
                               } else if (canCreate) {
                                 setNewBookingPrefill({ date: selectedCalDay, slot: opt.key });
                                 setNewBookingOpen(true);
@@ -2452,6 +2459,7 @@ function MainApp() {
                               gap: 10,
                               padding: 12,
                               borderRadius: 14,
+                              opacity: isPastDay && !isBooked ? 0.45 : 1,
                               backgroundColor: isBooked ? colors.crimsonSoft : colors.bg,
                               borderWidth: 1,
                               borderColor: isBooked ? colors.crimson + '44' : colors.border,
@@ -4619,6 +4627,7 @@ function renderMiniCalendar(
                 return <View key={`e-${wIdx}-${dIdx}`} style={{ flex: 1, height: 42 }} />;
               }
               const ymd = `${ym}-${String(d).padStart(2, '0')}`;
+              const isPast = ymd < getTodayDhakaYMD();
               const dayB = bookings.filter(
                 (b) => b.event_date === ymd && b.status !== 'CANCELLED' && b.status !== 'NO_SHOW'
               );
@@ -4631,6 +4640,7 @@ function renderMiniCalendar(
               return (
                 <TouchableOpacity
                   key={ymd}
+                  disabled={isPast}
                   onPress={() => onSelect(ymd)}
                   style={{
                     flex: 1,
@@ -4639,6 +4649,7 @@ function renderMiniCalendar(
                     overflow: 'hidden',
                     alignItems: 'center',
                     justifyContent: 'center',
+                    opacity: isPast ? 0.3 : 1,
                     backgroundColor: 'transparent',
                     borderWidth: isSel ? 2 : 1,
                     borderColor: isSel ? '#06203B' : colors.border,

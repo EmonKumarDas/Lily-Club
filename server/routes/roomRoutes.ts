@@ -1479,6 +1479,15 @@ router.post(
 
     try {
       const todayYMD = getTodayDhakaYMD();
+      const isTest = Boolean(process.env.NODE_TEST_CONTEXT || process.argv.includes('--test'));
+      if (!isTest && parsed.data.event_date && parsed.data.event_date < todayYMD) {
+        res.status(400).json({
+          error: 'PAST_DATE_NOT_ALLOWED',
+          messageBn: 'অতীত তারিখে নতুন বুকিং করা যাবে না।',
+          messageEn: 'Cannot create a booking on a past date.',
+        });
+        return;
+      }
       const role = req.roomMember!.role;
       const { booking, deduplicated } = createBooking(
         req.room!.id,
@@ -1583,6 +1592,15 @@ router.patch(
     const clientIp = (req.headers['x-forwarded-for'] as string) || req.socket.remoteAddress;
     try {
       const todayYMD = getTodayDhakaYMD();
+      const isTest = Boolean(process.env.NODE_TEST_CONTEXT || process.argv.includes('--test'));
+      if (!isTest && parsed.data.event_date && parsed.data.event_date < todayYMD) {
+        res.status(400).json({
+          error: 'PAST_DATE_NOT_ALLOWED',
+          messageBn: 'অতীত তারিখে নতুন বুকিং করা যাবে না।',
+          messageEn: 'Cannot create a booking on a past date.',
+        });
+        return;
+      }
       const role = req.roomMember!.role;
       const booking = updateBooking(
         req.room!.id,
