@@ -491,50 +491,30 @@ export async function syncAllSqliteToFirestore(
       synced.member_credentials = await writeDocs('member_credentials', creds.map((c) => ({ id: String(c.user_id), data: c })));
     } catch { }
 
-    // 11. Active Sessions, Slot Locks, Counters, Booking History & Notifications
-    try {
-      const now = Date.now();
-      const sessions = sqliteDb
-        .prepare('SELECT * FROM sessions WHERE is_revoked = 0 AND expires_at > ?')
-        .all(now) as any[];
-      synced.sessions = await writeDocs('sessions', sessions.map((s) => ({ id: String(s.id), data: s })));
+    // 11. Active Sessions, Slot Locks, Counters, Booking History, Notifications & Push Tokens
+    const syncOptional = async (
+      colName: string,
+      sql: string,
+      idFn: (row: any) => string
+    ) => {
+      try {
+        const rows = sqliteDb.prepare(sql).all() as any[];
+        synced[colName] = await writeDocs(
+          colName,
+          rows.map((r) => ({ id: idFn(r), data: r }))
+        );
+      } catch (err: any) {
+        console.warn(`[Firebase Sync Skip] ${colName}:`, err?.message);
+      }
+    };
 
-      const slotLocks = sqliteDb.prepare('SELECT * FROM booking_slot_locks').all() as any[];
-      synced.booking_slot_locks = await writeDocs(
-        'booking_slot_locks',
-        slotLocks.map((l) => ({ id: String(l.id), data: l }))
-      );
-
-      const bCounters = sqliteDb.prepare('SELECT * FROM booking_counters').all() as any[];
-      synced.booking_counters = await writeDocs(
-        'booking_counters',
-        bCounters.map((c) => ({ id: `${c.room_id}_${c.year}`, data: c }))
-      );
-
-      const rCounters = sqliteDb.prepare('SELECT * FROM receipt_counters').all() as any[];
-      synced.receipt_counters = await writeDocs(
-        'receipt_counters',
-        rCounters.map((c) => ({ id: `${c.room_id}_${c.year}`, data: c }))
-      );
-
-      const bHistory = sqliteDb.prepare('SELECT * FROM booking_history').all() as any[];
-      synced.booking_history = await writeDocs(
-        'booking_history',
-        bHistory.map((h) => ({ id: String(h.id), data: h }))
-      );
-
-      const notifs = sqliteDb.prepare('SELECT * FROM notifications').all() as any[];
-      synced.notifications = await writeDocs(
-        'notifications',
-        notifs.map((n) => ({ id: String(n.id), data: n }))
-      );
-
-      const pushTokens = sqliteDb.prepare('SELECT * FROM push_tokens').all() as any[];
-      synced.push_tokens = await writeDocs(
-        'push_tokens',
-        pushTokens.map((p) => ({ id: String(p.id), data: p }))
-      );
-    } catch { }
+    await syncOptional('sessions', 'SELECT * FROM sessions', (s) => String(s.id));
+    await syncOptional('booking_slot_locks', 'SELECT * FROM booking_slot_locks', (l) => String(l.id));
+    await syncOptional('booking_counters', 'SELECT * FROM booking_counters', (c) => `${c.room_id}_${c.year}`);
+    await syncOptional('receipt_counters', 'SELECT * FROM receipt_counters', (c) => `${c.room_id}_${c.year}`);
+    await syncOptional('booking_history', 'SELECT * FROM booking_history', (h) => String(h.id));
+    await syncOptional('notifications', 'SELECT * FROM notifications', (n) => String(n.id));
+    await syncOptional('push_tokens', 'SELECT * FROM push_tokens', (p) => String(p.id));
   } catch (err: any) {
     console.error('[Firebase Full Sync Error]:', err.message);
   }

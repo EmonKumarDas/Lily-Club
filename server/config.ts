@@ -153,6 +153,13 @@ export function validateConfig(env: Record<string, string | undefined> = process
     errors.push(err.message);
   }
 
+  // In production (outside automated tests), enforce at least 30-day persistent mobile sessions
+  const isTestEnv = Boolean(process.env.NODE_TEST_CONTEXT || process.argv.includes('--test'));
+  if (isProduction && !isTestEnv) {
+    sessionIdleTimeoutMinutes = Math.max(43200, sessionIdleTimeoutMinutes);
+    sessionAbsoluteTimeoutHours = Math.max(720, sessionAbsoluteTimeoutHours);
+  }
+
   // JOIN_RATE_LIMIT_MAX_ATTEMPTS
   let joinRateLimitMaxAttempts = 5;
   try {

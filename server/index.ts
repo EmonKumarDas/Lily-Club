@@ -176,7 +176,7 @@ app.get('/api/health', (_req: Request, res: Response) => {
     environment: liveCfg.APP_ENV,
     firebaseProjectId: getFirebaseProjectId(),
     firebaseEnabled: isFirestoreEnabled(),
-    serverRevision: '2026-12-02-auth-loading-v5',
+    serverRevision: '2026-12-02-sessions-persist-v6',
     sessionIdleMinutes: liveCfg.SESSION_IDLE_TIMEOUT_MINUTES,
     sessionAbsHours: liveCfg.SESSION_ABSOLUTE_TIMEOUT_HOURS,
     minSupportedVersion: liveCfg.APP_MIN_SUPPORTED_VERSION,

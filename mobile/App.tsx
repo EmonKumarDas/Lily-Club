@@ -609,11 +609,10 @@ function MainApp({ onCheckUpdates }: { onCheckUpdates: () => void }) {
     ).start();
     (async () => {
       await SplashScreen.hideAsync().catch(() => { });
-      await Promise.all([
-        loadSession(),
-        new Promise((resolve) => setTimeout(resolve, 4000)),
-      ]);
-      setShowSplash(false);
+      void loadSession();
+      setTimeout(() => {
+        setShowSplash(false);
+      }, 4000);
     })();
   }, [loadSession, splashScale, splashOpacity, splashPulse]);
 
