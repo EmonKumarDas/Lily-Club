@@ -133,7 +133,7 @@ router.get('/google/callback', async (req: Request, res: Response) => {
       picture: profile.picture,
     });
     bindSessionDeviceAndReauth(session.id, { reauthAt: Date.now() });
-    void syncUserToFirebaseAuth(user, !existingDbUser);
+    await syncUserToFirebaseAuth(user, !existingDbUser);
     void syncAllSqliteToFirestore(getDb());
 
     // Check existing rooms for user (signing in proves identity ONLY; grants zero access without active membership)

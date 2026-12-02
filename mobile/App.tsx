@@ -620,6 +620,7 @@ function MainApp({ onCheckUpdates }: { onCheckUpdates: () => void }) {
   const loadRoomData = useCallback(async () => {
     if (!activeRoom) return;
     setServerError(null);
+    setRefreshing(true);
     try {
       const [dashRes, bRes, hRes, cRes] = await Promise.all([
         apiFetch<{ dashboard: any }>(`/api/rooms/${activeRoom.id}/dashboard`),
@@ -667,6 +668,8 @@ function MainApp({ onCheckUpdates }: { onCheckUpdates: () => void }) {
       if (err?.isOffline) {
         setServerError(err.message);
       }
+    } finally {
+      setRefreshing(false);
     }
   }, [activeRoom, activeRole]);
 
@@ -2122,6 +2125,14 @@ function MainApp({ onCheckUpdates }: { onCheckUpdates: () => void }) {
               </View>
 
               {/* 2x2 Summary Grid */}
+              {!dashboard && refreshing && (
+                <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border, padding: 28, alignItems: 'center', gap: 10 }]}>
+                  <ActivityIndicator size="large" color="#0A7B3E" />
+                  <Text style={{ fontSize: 13.5, fontWeight: '700', color: colors.textMuted }}>
+                    {lang === 'bn' ? 'ড্যাশবোর্ড ডাটা লোড হচ্ছে...' : 'Loading dashboard data...'}
+                  </Text>
+                </View>
+              )}
               {dashboard && (
                 <View style={styles.grid2}>
                   <TouchableOpacity
