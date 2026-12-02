@@ -8,160 +8,62 @@ service cloud.firestore {
     // ===============================================================
     //
     // Project: Lily Community Center
-    // Security Model: Strict deny-by-default, multi-tenant room isolation.
-    // All trusted server-side writes/syncs use Firebase Admin SDK (IAM).
-    // Zero client UIDs have superuser or bypass privileges.
+    // Architecture: Direct Mobile App <-> Firebase Auth + Cloud Firestore
+    //               (Spark Free Plan, zero Node.js backend).
+    // Security Model: Default-deny at root, multi-tenant room isolation
+    //                 enforced via deterministic membership docs
+    //                 (`memberships/{roomId}_{uid}`).
     //
-    // Collection: app_config
-    // Document ID: 'version'
-    // Fields (read-only, server-managed):
-    //   - latestVersion: string
-    //   - minSupportedVersion: string
-    //   - updateUrl: string
-    //   - releaseNotesBn: string
-    //   - releaseNotesEn: string
+    // Collection: app_config/{docId}
+    //   Public read-only app configuration (e.g., version info). Client writes denied.
     //
-    // Collection: users
-    // Document ID: {userId} (matches Firebase Auth UID)
-    // Fields (PII isolated to owner get-only; role/room/admin fields forbidden):
-    //   - id: string (required, immutable, == userId, 1..128 chars)
-    //   - email: string (required, immutable, valid email, 3..254 chars)
-    //   - name: string (required, 1..100 chars)
-    //   - picture: string | null (optional, http/https URL or empty, max 1000 chars)
-    //   - preferred_language: string (optional, in ['bn', 'en'])
-    //   - created_at: timestamp (required, immutable, == request.time on create)
-    //   - updated_at: timestamp (required, == request.time on create/update)
+    // Collection: users/{uid}
+    //   Document ID: Firebase Auth UID.
+    //   Fields: id/uid (optional, == uid), name, email, picture, preferred_language,
+    //           created_at, updated_at. Privileged fields (role, isAdmin, is_admin) forbidden.
     //
-    // Collection: rooms
-    // Document ID: {roomId}
-    // Fields (NEVER contains join_code; create/delete server-only; list denied):
-    //   - id: string (required, immutable, == roomId, 1..128 chars)
-    //   - name: string (required, 1..120 chars)
-    //   - address: string (required, 1..500 chars)
-    //   - phone: string (required, 1..30 chars)
-    //   - email: string | null (optional, valid email or empty, max 254 chars)
-    //   - logo: string | null (optional, URL/path, max 2000 chars)
-    //   - logo_scale: number | null (optional, 0.1..5.0)
-    //   - primary_color: string | null (optional, 4..20 chars)
-    //   - default_language: string (optional, in ['bn', 'en'])
-    //   - join_approval_required: bool (optional)
-    //   - allow_staff_costs: bool (optional)
-    //   - day_start_time: string (optional, HH:MM)
-    //   - day_end_time: string (optional, HH:MM)
-    //   - night_start_time: string (optional, HH:MM)
-    //   - night_end_time: string (optional, HH:MM)
-    //   - buffer_enabled: bool (optional)
-    //   - buffer_minutes: int (optional, 0..1440)
-    //   - created_by: string (required, immutable, 1..128 chars)
-    //   - created_at: timestamp (required, immutable)
-    //   - updated_at: timestamp (required, == request.time on update)
-    //   - is_deleted: bool (optional, immutable from client)
+    // Collection: room_join_lookup/{joinCode}
+    //   Document ID: Uppercase join code.
+    //   Fields: room_id (required, string 1..128, immutable on update), join_code, updated_at.
     //
-    // Collection: room_secrets
-    // Document ID: {roomId}
-    // Fields (strictly active OWNER get-only; server-written):
-    //   - room_id: string
-    //   - join_code: string
-    //   - updated_at: timestamp
+    // Collection: rooms/{roomId}
+    //   Document ID: Room ID.
+    //   Fields: created_by_user_id (required, string 1..128, immutable on update),
+    //           name, address, phone, allow_staff_costs, branding & schedule settings.
     //
-    // Collection: memberships
-    // Document ID: {membershipId} (${roomId}_${userId})
-    // Fields (all writes server-only):
-    //   - room_id: string (1..128 chars)
-    //   - user_id: string (1..128 chars)
-    //   - role: string (in ['OWNER', 'MANAGER', 'STAFF', 'VIEWER'])
-    //   - status: string (in ['ACTIVE', 'PENDING', 'REJECTED', 'REMOVED', 'SUSPENDED'])
-    //   - created_at: timestamp
-    //   - updated_at: timestamp
+    // Collection: room_secrets/{roomId}
+    //   Document ID: Room ID.
+    //   Fields: room_id (optional, == roomId), join_code, updated_at.
     //
-    // Collection: halls
-    // Document ID: {hallId}
-    // Fields (soft-delete only; create/update restricted to MANAGER and OWNER):
-    //   - id: string (required, immutable, == hallId, 1..128 chars)
-    //   - room_id: string (required, immutable, 1..128 chars)
-    //   - name: string (required, 1..120 chars)
-    //   - capacity: int (required, 1..100000)
-    //   - day_price: number (required, 0..1000000000)
-    //   - night_price: number (required, 0..1000000000)
-    //   - full_price: number (required, 0..1000000000)
-    //   - photos: list<string> (optional, max 10 items, each max 1000 chars)
-    //   - facilities: list<string> (optional, max 20 items, each max 100 chars)
-    //   - description: string | null (optional, max 1000 chars)
-    //   - is_active: bool (required)
-    //   - is_deleted: bool (optional/required bool, must be false on create)
-    //   - created_at: timestamp (required, immutable, == request.time on create)
-    //   - updated_at: timestamp (required, == request.time on create/update)
+    // Collection: memberships/{membershipId}
+    //   Document ID: `${roomId}_${uid}` (enforced on create).
+    //   Fields: room_id (required, immutable), user_id (required, immutable),
+    //           role (OWNER | MANAGER | STAFF | VIEWER),
+    //           status (ACTIVE | PENDING | REJECTED | REMOVED | SUSPENDED),
+    //           invite_id (optional string, required when self-joining via invite).
     //
-    // Collection: customers
-    // Document ID: {customerId}
-    // Fields (soft-delete only; create/update STAFF+, soft-delete MANAGER/OWNER):
-    //   - id: string (required, immutable, == customerId, 1..128 chars)
-    //   - room_id: string (required, immutable, 1..128 chars)
-    //   - name: string (required, 1..150 chars)
-    //   - phone: string (required, 1..256 chars)
-    //   - alt_phone: string | null (optional, max 256 chars)
-    //   - address: string | null (optional, max 500 chars)
-    //   - notes: string | null (optional, max 2000 chars)
-    //   - is_deleted: bool (optional/required bool, must be false on create)
-    //   - created_at: timestamp (required, immutable, == request.time on create)
-    //   - updated_at: timestamp (required, == request.time on create/update)
+    // Collection: member_invites/{inviteId}
+    //   Document ID: Uppercase invite code or UUID.
+    //   Fields: room_id (required, immutable), role (optional, immutable by non-owners),
+    //           status (ACTIVE | USED | REVOKED | EXPIRED), used_by_user_id.
     //
-    // Collection: bookings
-    // Document ID: {bookingId}
-    // Operational fields ONLY (server-written via atomic slot lock transactions).
-    // Money fields (total_amount, advance_amount, paid_amount, due_amount,
-    // hall_rent, base_price, extra_services_amount) are NEVER stored here:
-    //   - id, room_id, hall_id, customer_id, booking_number, event_type,
-    //     event_date, slot, start_time, end_time, guest_count, package_name,
-    //     extra_services, status, notes, is_deleted, created_at, updated_at
+    // Operational Collections (room-scoped, `room_id` required & immutable on update):
+    //   halls, customers, bookings, booking_slot_locks, booking_counters,
+    //   receipt_counters, booking_history, notifications
     //
-    // Collection: booking_slot_locks
-    // Document ID: {lockId}
-    // Fields (active member read-only; server-written):
-    //   - id, room_id, hall_id, event_date, locked_slot, booking_id
+    // User + Room Scoped Operational Collections (`room_id` & `user_id` required & immutable):
+    //   notification_reads, push_tokens
     //
-    // Collection: booking_financials
-    // Document ID: {bookingId}
-    // Fields (MANAGER and OWNER read-only; server-written):
-    //   - booking_id, room_id, base_price, hall_rent, extra_services_amount,
-    //     total_amount, advance_amount, paid_amount, due_amount, updated_at
+    // Financial Collections (MANAGER/OWNER only, `room_id` required & immutable):
+    //   payments, booking_financials
     //
-    // Collection: payments
-    // Document ID: {paymentId}
-    // Fields (MANAGER and OWNER read-only; append-only via server):
-    //   - id, room_id, booking_id, receipt_number, payment_type, amount,
-    //     payment_date, method, received_by_user_id, is_reversed, created_at
+    // Expenses (`expenses/{expenseId}`):
+    //   Read: MANAGER/OWNER, or active member who recorded the expense.
+    //   Create: MANAGER/OWNER, or STAFF+ when room.allow_staff_costs == true.
+    //   Update/Delete: MANAGER/OWNER only.
     //
-    // Collection: expenses
-    // Document ID: {expenseId}
-    // Fields (MANAGER/OWNER read; create by MANAGER/OWNER or STAFF if room allows;
-    //         never updated or deleted from client):
-    //   - id: string (required, == expenseId, 1..128 chars)
-    //   - room_id: string (required, 1..128 chars)
-    //   - category: string (required, enum)
-    //   - entry_type: string (required, == 'EXPENSE' on client create)
-    //   - amount: number (required, > 0, <= 1000000000)
-    //   - expense_date: string (required, YYYY-MM-DD)
-    //   - note: string | null (optional, max 1000 chars)
-    //   - receipt_photo: string | null (optional, max 500 chars)
-    //   - recorded_by_user_id: string (required, == request.auth.uid)
-    //   - is_reversed: bool (required, == false on client create)
-    //   - created_at: timestamp (required, == request.time)
-    //
-    // Collection: audit_logs
-    // Document ID: {logId}
-    // Fields (strictly active OWNER read-only; append-only from server):
-    //   - id, room_id, user_id, action, details, created_at
-    //
-    // Collection: member_invites
-    // Document ID: {inviteId}
-    // Fields (strictly active OWNER read-only; server-only write):
-    //   - id, room_id, email, role, status, invited_by, created_at, expires_at
-    //
-    // Collection: member_devices
-    // Document ID: {deviceId}
-    // Fields (strictly active OWNER read-only; server-only write):
-    //   - id, room_id, user_id, device_id, status, created_at, updated_at
+    // Audit Logs (`audit_logs/{logId}`):
+    //   Read: OWNER only. Create: active member (append-only). Update/Delete: denied.
     //
     // ===============================================================
 
@@ -173,71 +75,64 @@ service cloud.firestore {
       return request.auth != null;
     }
 
-    function isSyncService() {
-      return isSignedIn() && request.auth.uid == 'fmJyutD7ezP5oBaLzxTqHbVmSfH2';
+    function isValidId(val) {
+      return val is string && val.size() >= 1 && val.size() <= 128;
     }
 
-    function isAuthenticated() {
-      return isSignedIn();
-    }
-
-    function isUserOwner(userId) {
-      return isSignedIn() && request.auth.uid == userId;
+    function membershipPath(roomId, uid) {
+      return /databases/$(database)/documents/memberships/$(roomId + '_' + uid);
     }
 
     function isActiveMember(roomId) {
       return isSignedIn() &&
-             roomId is string &&
-             roomId.size() >= 1 &&
-             roomId.size() <= 128 &&
-             exists(/databases/$(database)/documents/memberships/$(roomId + '_' + request.auth.uid)) &&
-             get(/databases/$(database)/documents/memberships/$(roomId + '_' + request.auth.uid)).data.status == 'ACTIVE';
+             isValidId(roomId) &&
+             exists(membershipPath(roomId, request.auth.uid)) &&
+             get(membershipPath(roomId, request.auth.uid)).data.status == 'ACTIVE';
     }
 
-    function getRole(roomId) {
-      return get(/databases/$(database)/documents/memberships/$(roomId + '_' + request.auth.uid)).data.role;
+    function memberRole(roomId) {
+      return get(membershipPath(roomId, request.auth.uid)).data.role;
     }
 
     function isOwner(roomId) {
-      return isActiveMember(roomId) && getRole(roomId) == 'OWNER';
+      return isActiveMember(roomId) && memberRole(roomId) == 'OWNER';
     }
 
     function isManagerOrOwner(roomId) {
-      return isActiveMember(roomId) && getRole(roomId) in ['OWNER', 'MANAGER'];
+      return isActiveMember(roomId) && memberRole(roomId) in ['OWNER', 'MANAGER'];
     }
 
-    function isStaff(roomId) {
-      return isActiveMember(roomId) && getRole(roomId) == 'STAFF';
+    function canEditOps(roomId) {
+      return isActiveMember(roomId) && memberRole(roomId) in ['OWNER', 'MANAGER', 'STAFF'];
     }
 
-    function isStaffOrAbove(roomId) {
-      return isActiveMember(roomId) && getRole(roomId) in ['OWNER', 'MANAGER', 'STAFF'];
+    function isRoomCreator(roomId) {
+      return isSignedIn() &&
+             isValidId(roomId) &&
+             exists(/databases/$(database)/documents/rooms/$(roomId)) &&
+             get(/databases/$(database)/documents/rooms/$(roomId)).data.created_by_user_id == request.auth.uid;
+    }
+
+    // Supports both sequential writes and atomic WriteBatch room bootstrap
+    function isRoomCreatorAfter(roomId) {
+      return isSignedIn() &&
+             isValidId(roomId) &&
+             existsAfter(/databases/$(database)/documents/rooms/$(roomId)) &&
+             getAfter(/databases/$(database)/documents/rooms/$(roomId)).data.created_by_user_id == request.auth.uid;
     }
 
     function roomAllowsStaffCosts(roomId) {
-      return exists(/databases/$(database)/documents/rooms/$(roomId)) &&
-             get(/databases/$(database)/documents/rooms/$(roomId)).data.get('allow_staff_costs', false) == true &&
-             get(/databases/$(database)/documents/rooms/$(roomId)).data.get('is_deleted', false) != true;
+      return isValidId(roomId) &&
+             exists(/databases/$(database)/documents/rooms/$(roomId)) &&
+             get(/databases/$(database)/documents/rooms/$(roomId)).data.get('allow_staff_costs', false) == true;
     }
 
     // ===============================================================
     // Helper Functions: Schema, Type & Bounds Validation
     // ===============================================================
 
-    function hasRequiredFields(fields) {
-      return request.resource.data.keys().hasAll(fields);
-    }
-
-    function hasOnlyAllowedFields(fields) {
-      return request.resource.data.keys().hasOnly(fields);
-    }
-
     function areImmutableFieldsUnchanged(fields) {
       return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
-    }
-
-    function isValidString(val, minLen, maxLen) {
-      return val is string && val.size() >= minLen && val.size() <= maxLen;
     }
 
     function isValidOptionalString(data, field, minLen, maxLen) {
@@ -247,458 +142,385 @@ service cloud.firestore {
     }
 
     function isValidOptionalBool(data, field) {
-      return !(field in data) || data[field] is bool;
-    }
-
-    function isValidEmail(email) {
-      return email is string &&
-             email.size() >= 3 &&
-             email.size() <= 254 &&
-             email.matches("^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$");
-    }
-
-    function isValidUrl(url, maxLen) {
-      return url is string &&
-             url.size() <= maxLen &&
-             (url.matches("^https://.*") || url.matches("^http://.*"));
-    }
-
-    function isValidTimeHHMM(val) {
-      return val is string &&
-             val.size() == 5 &&
-             val.matches("^\\d{2}:\\d{2}$");
-    }
-
-    function isValidDateYMD(val) {
-      return val is string &&
-             val.size() == 10 &&
-             val.matches("^\\d{4}-\\d{2}-\\d{2}$");
-    }
-
-    function isNonNegativeNumber(val, maxVal) {
-      return val is number && val >= 0 && val <= maxVal;
-    }
-
-    function isPositiveNumber(val, maxVal) {
-      return val is number && val > 0 && val <= maxVal;
-    }
-
-    function isValidStringItem(listVal, idx, maxLen) {
-      return listVal.size() <= idx || (listVal[idx] is string && listVal[idx].size() <= maxLen);
-    }
-
-    function isValidStringList10(listVal, maxLen) {
-      return listVal is list &&
-             listVal.size() <= 10 &&
-             isValidStringItem(listVal, 0, maxLen) &&
-             isValidStringItem(listVal, 1, maxLen) &&
-             isValidStringItem(listVal, 2, maxLen) &&
-             isValidStringItem(listVal, 3, maxLen) &&
-             isValidStringItem(listVal, 4, maxLen) &&
-             isValidStringItem(listVal, 5, maxLen) &&
-             isValidStringItem(listVal, 6, maxLen) &&
-             isValidStringItem(listVal, 7, maxLen) &&
-             isValidStringItem(listVal, 8, maxLen) &&
-             isValidStringItem(listVal, 9, maxLen);
-    }
-
-    function isValidStringList20(listVal, maxLen) {
-      return listVal is list &&
-             listVal.size() <= 20 &&
-             isValidStringItem(listVal, 0, maxLen) &&
-             isValidStringItem(listVal, 1, maxLen) &&
-             isValidStringItem(listVal, 2, maxLen) &&
-             isValidStringItem(listVal, 3, maxLen) &&
-             isValidStringItem(listVal, 4, maxLen) &&
-             isValidStringItem(listVal, 5, maxLen) &&
-             isValidStringItem(listVal, 6, maxLen) &&
-             isValidStringItem(listVal, 7, maxLen) &&
-             isValidStringItem(listVal, 8, maxLen) &&
-             isValidStringItem(listVal, 9, maxLen) &&
-             isValidStringItem(listVal, 10, maxLen) &&
-             isValidStringItem(listVal, 11, maxLen) &&
-             isValidStringItem(listVal, 12, maxLen) &&
-             isValidStringItem(listVal, 13, maxLen) &&
-             isValidStringItem(listVal, 14, maxLen) &&
-             isValidStringItem(listVal, 15, maxLen) &&
-             isValidStringItem(listVal, 16, maxLen) &&
-             isValidStringItem(listVal, 17, maxLen) &&
-             isValidStringItem(listVal, 18, maxLen) &&
-             isValidStringItem(listVal, 19, maxLen);
+      return !(field in data) || data[field] == null || data[field] is bool;
     }
 
     // ===============================================================
     // Domain Validators (Called in BOTH create and update)
     // ===============================================================
 
-    function isValidUser(data, userId) {
-      return hasOnlyAllowedFields([
-               'id',
-               'email',
-               'name',
-               'picture',
-               'preferred_language',
-               'created_at',
-               'updated_at'
-             ]) &&
-             hasRequiredFields(['id', 'email', 'name', 'created_at', 'updated_at']) &&
-             data.id == userId &&
-             isValidString(data.id, 1, 128) &&
-             isValidEmail(data.email) &&
-             isValidString(data.name, 1, 100) &&
-             (!('picture' in data) || data.picture == null || data.picture == '' || isValidUrl(data.picture, 1000)) &&
-             (!('preferred_language' in data) || data.preferred_language in ['bn', 'en']) &&
-             data.created_at is timestamp &&
-             data.updated_at is timestamp &&
-             data.updated_at == request.time;
+    function isValidUser(data, uid) {
+      return data.keys().size() <= 30 &&
+             !('role' in data) &&
+             !('isAdmin' in data) &&
+             !('is_admin' in data) &&
+             (!('id' in data) || data.id == uid) &&
+             (!('uid' in data) || data.uid == uid) &&
+             isValidOptionalString(data, 'name', 0, 200) &&
+             isValidOptionalString(data, 'email', 0, 254) &&
+             isValidOptionalString(data, 'picture', 0, 2000) &&
+             isValidOptionalString(data, 'preferred_language', 0, 16);
     }
 
-    function isValidRoom(data, roomId) {
-      return hasOnlyAllowedFields([
-               'id',
-               'name',
-               'address',
-               'phone',
-               'email',
-               'logo',
-               'logo_scale',
-               'primary_color',
-               'default_language',
-               'join_approval_required',
-               'allow_staff_costs',
-               'day_start_time',
-               'day_end_time',
-               'night_start_time',
-               'night_end_time',
-               'buffer_enabled',
-               'buffer_minutes',
-               'created_by',
-               'created_at',
-               'updated_at',
-               'is_deleted'
-             ]) &&
-             hasRequiredFields([
-               'id',
-               'name',
-               'address',
-               'phone',
-               'created_by',
-               'created_at',
-               'updated_at'
-             ]) &&
-             data.id == roomId &&
-             isValidString(data.id, 1, 128) &&
-             isValidString(data.name, 1, 120) &&
-             isValidString(data.address, 1, 500) &&
-             isValidString(data.phone, 1, 30) &&
-             (!('email' in data) || data.email == null || data.email == '' || isValidEmail(data.email)) &&
-             (!('logo' in data) || data.logo == null || data.logo == '' ||
-               isValidUrl(data.logo, 2000) ||
-               (data.logo is string && data.logo.size() <= 2000 && data.logo.matches("^/[a-zA-Z0-9._/-]+$"))) &&
-             (!('logo_scale' in data) || data.logo_scale == null ||
-               (data.logo_scale is number && data.logo_scale >= 0.1 && data.logo_scale <= 5.0)) &&
-             isValidOptionalString(data, 'primary_color', 4, 20) &&
-             (!('default_language' in data) || data.default_language in ['bn', 'en']) &&
-             isValidOptionalBool(data, 'join_approval_required') &&
+    function isValidRoomJoinLookup(data) {
+      return data.keys().size() <= 15 &&
+             'room_id' in data &&
+             isValidId(data.room_id) &&
+             isValidOptionalString(data, 'join_code', 1, 64);
+    }
+
+    function isValidRoom(data) {
+      return data.keys().size() <= 45 &&
+             'created_by_user_id' in data &&
+             isValidId(data.created_by_user_id) &&
+             isValidOptionalString(data, 'name', 1, 200) &&
+             isValidOptionalString(data, 'address', 0, 1000) &&
+             isValidOptionalString(data, 'phone', 0, 50) &&
+             isValidOptionalString(data, 'email', 0, 254) &&
+             isValidOptionalString(data, 'logo', 0, 250000) &&
+             isValidOptionalString(data, 'primary_color', 0, 32) &&
+             isValidOptionalString(data, 'default_language', 0, 16) &&
              isValidOptionalBool(data, 'allow_staff_costs') &&
-             (!('day_start_time' in data) || isValidTimeHHMM(data.day_start_time)) &&
-             (!('day_end_time' in data) || isValidTimeHHMM(data.day_end_time)) &&
-             (!('night_start_time' in data) || isValidTimeHHMM(data.night_start_time)) &&
-             (!('night_end_time' in data) || isValidTimeHHMM(data.night_end_time)) &&
+             isValidOptionalBool(data, 'join_approval_required') &&
              isValidOptionalBool(data, 'buffer_enabled') &&
-             (!('buffer_minutes' in data) ||
-               (data.buffer_minutes is int && data.buffer_minutes >= 0 && data.buffer_minutes <= 1440)) &&
-             isValidString(data.created_by, 1, 128) &&
-             data.created_at is timestamp &&
-             data.updated_at is timestamp &&
-             data.updated_at == request.time &&
              isValidOptionalBool(data, 'is_deleted');
     }
 
-    function isValidHall(data, hallId) {
-      return hasOnlyAllowedFields([
-               'id',
-               'room_id',
-               'name',
-               'capacity',
-               'day_price',
-               'night_price',
-               'full_price',
-               'photos',
-               'facilities',
-               'description',
-               'is_active',
-               'is_deleted',
-               'created_at',
-               'updated_at'
-             ]) &&
-             hasRequiredFields([
-               'id',
-               'room_id',
-               'name',
-               'capacity',
-               'day_price',
-               'night_price',
-               'full_price',
-               'is_active',
-               'created_at',
-               'updated_at'
-             ]) &&
-             data.id == hallId &&
-             isValidString(data.id, 1, 128) &&
-             isValidString(data.room_id, 1, 128) &&
-             isValidString(data.name, 1, 120) &&
-             data.capacity is int &&
-             data.capacity >= 1 &&
-             data.capacity <= 100000 &&
-             isNonNegativeNumber(data.day_price, 1000000000) &&
-             isNonNegativeNumber(data.night_price, 1000000000) &&
-             isNonNegativeNumber(data.full_price, 1000000000) &&
-             (!('photos' in data) || isValidStringList10(data.photos, 1000)) &&
-             (!('facilities' in data) || isValidStringList20(data.facilities, 100)) &&
-             isValidOptionalString(data, 'description', 0, 1000) &&
-             data.is_active is bool &&
-             isValidOptionalBool(data, 'is_deleted') &&
-             data.created_at is timestamp &&
-             data.updated_at is timestamp &&
-             data.updated_at == request.time;
+    function isValidRoomSecret(data, roomId) {
+      return data.keys().size() <= 15 &&
+             (!('room_id' in data) || data.room_id == roomId) &&
+             isValidOptionalString(data, 'join_code', 1, 64);
     }
 
-    function isValidCustomer(data, customerId) {
-      return hasOnlyAllowedFields([
-               'id',
-               'room_id',
-               'name',
-               'phone',
-               'alt_phone',
-               'address',
-               'notes',
-               'is_deleted',
-               'created_at',
-               'updated_at'
-             ]) &&
-             hasRequiredFields([
-               'id',
-               'room_id',
-               'name',
-               'phone',
-               'created_at',
-               'updated_at'
-             ]) &&
-             data.id == customerId &&
-             isValidString(data.id, 1, 128) &&
-             isValidString(data.room_id, 1, 128) &&
-             isValidString(data.name, 1, 150) &&
-             isValidString(data.phone, 1, 256) &&
-             isValidOptionalString(data, 'alt_phone', 0, 256) &&
-             isValidOptionalString(data, 'address', 0, 500) &&
-             isValidOptionalString(data, 'notes', 0, 2000) &&
-             isValidOptionalBool(data, 'is_deleted') &&
-             data.created_at is timestamp &&
-             data.updated_at is timestamp &&
-             data.updated_at == request.time;
+    function isValidMembership(data, membershipId) {
+      return data.keys().size() <= 25 &&
+             'room_id' in data &&
+             'user_id' in data &&
+             'role' in data &&
+             'status' in data &&
+             isValidId(data.room_id) &&
+             isValidId(data.user_id) &&
+             membershipId == data.room_id + '_' + data.user_id &&
+             data.role in ['OWNER', 'MANAGER', 'STAFF', 'VIEWER'] &&
+             data.status in ['ACTIVE', 'PENDING', 'REJECTED', 'REMOVED', 'SUSPENDED'] &&
+             isValidOptionalString(data, 'invite_id', 1, 128);
     }
 
-    function isValidExpense(data, expenseId) {
-      return hasOnlyAllowedFields([
-               'id',
-               'room_id',
-               'category',
-               'entry_type',
-               'amount',
-               'expense_date',
-               'note',
-               'receipt_photo',
-               'recorded_by_user_id',
-               'is_reversed',
-               'created_at'
-             ]) &&
-             hasRequiredFields([
-               'id',
-               'room_id',
-               'category',
-               'entry_type',
-               'amount',
-               'expense_date',
-               'recorded_by_user_id',
-               'is_reversed',
-               'created_at'
-             ]) &&
-             data.id == expenseId &&
-             isValidString(data.id, 1, 128) &&
-             isValidString(data.room_id, 1, 128) &&
-             data.category in [
-               'ELECTRICITY',
-               'SALARY',
-               'REPAIR',
-               'CLEANING',
-               'DECORATION_MATERIAL',
-               'FOOD',
-               'OTHER'
-             ] &&
-             data.entry_type == 'EXPENSE' &&
-             isPositiveNumber(data.amount, 1000000000) &&
-             isValidDateYMD(data.expense_date) &&
-             isValidOptionalString(data, 'note', 0, 1000) &&
-             isValidOptionalString(data, 'receipt_photo', 0, 500) &&
-             isValidString(data.recorded_by_user_id, 1, 128) &&
-             data.recorded_by_user_id == request.auth.uid &&
-             data.is_reversed is bool &&
-             data.is_reversed == false &&
-             data.created_at is timestamp &&
-             data.created_at == request.time;
+    function isValidInviteForJoin(data) {
+      return data.invite_id is string &&
+             data.invite_id.size() >= 1 &&
+             data.invite_id.size() <= 128 &&
+             exists(/databases/$(database)/documents/member_invites/$(data.invite_id)) &&
+             get(/databases/$(database)/documents/member_invites/$(data.invite_id)).data.room_id == data.room_id &&
+             get(/databases/$(database)/documents/member_invites/$(data.invite_id)).data.status == 'ACTIVE' &&
+             (!('role' in get(/databases/$(database)/documents/member_invites/$(data.invite_id)).data) ||
+              get(/databases/$(database)/documents/member_invites/$(data.invite_id)).data.role == data.role);
+    }
+
+    function isValidMemberInvite(data) {
+      return data.keys().size() <= 25 &&
+             'room_id' in data &&
+             isValidId(data.room_id) &&
+             (!('role' in data) || data.role in ['MANAGER', 'STAFF', 'VIEWER']) &&
+             (!('status' in data) || data.status in ['ACTIVE', 'USED', 'REVOKED', 'EXPIRED']) &&
+             isValidOptionalString(data, 'used_by_user_id', 1, 128) &&
+             isValidOptionalString(data, 'email', 0, 254);
+    }
+
+    function isValidRoomScopedDoc(data) {
+      return data.keys().size() <= 60 &&
+             'room_id' in data &&
+             isValidId(data.room_id);
+    }
+
+    function isValidUserRoomScopedDoc(data) {
+      return isValidRoomScopedDoc(data) &&
+             'user_id' in data &&
+             isValidId(data.user_id);
+    }
+
+    function isValidExpense(data) {
+      return isValidRoomScopedDoc(data) &&
+             (!('amount' in data) || (data.amount is number && data.amount >= 0 && data.amount <= 1000000000)) &&
+             isValidOptionalString(data, 'note', 0, 2000) &&
+             isValidOptionalString(data, 'recorded_by_user_id', 1, 128);
+    }
+
+    function isValidAuditLog(data) {
+      return data.keys().size() <= 25 &&
+             'room_id' in data &&
+             isValidId(data.room_id) &&
+             (!('user_id' in data) || data.user_id == request.auth.uid) &&
+             isValidOptionalString(data, 'action', 1, 128);
     }
 
     // ===============================================================
     // Collection Rules
     // ===============================================================
 
-    // Public read-only version config (single document 'version' only)
+    // Public read-only app configuration
     match /app_config/{docId} {
-      allow get: if docId == 'version';
-      allow list, write: if false;
+      allow read: if true;
+      allow write: if false;
     }
 
-    // User profiles: strict PII isolation — user can only get/create/update own profile
-    match /users/{userId} {
-      allow get: if isUserOwner(userId);
+    // User profiles
+    match /users/{uid} {
+      allow read: if isSignedIn();
+      allow create: if isSignedIn() &&
+                       request.auth.uid == uid &&
+                       isValidUser(request.resource.data, uid);
+      allow update: if isSignedIn() &&
+                       request.auth.uid == uid &&
+                       isValidUser(request.resource.data, uid);
+      allow delete: if isSignedIn() && request.auth.uid == uid;
+    }
+
+    // Join code -> room_id lookup (get by exact code only; listing denied)
+    match /room_join_lookup/{joinCode} {
+      allow get: if isSignedIn();
       allow list: if false;
-      allow create: if isUserOwner(userId) &&
-                       isValidUser(request.resource.data, userId) &&
-                       request.resource.data.created_at == request.time &&
-                       request.resource.data.updated_at == request.time;
-      allow update: if isUserOwner(userId) &&
-                       isValidUser(request.resource.data, userId) &&
-                       areImmutableFieldsUnchanged(['id', 'email', 'created_at']) &&
-                       request.resource.data.updated_at == request.time;
-      allow delete: if false;
+      allow create: if isSignedIn() &&
+                       isValidRoomJoinLookup(request.resource.data) &&
+                       (isOwner(request.resource.data.room_id) ||
+                        isRoomCreatorAfter(request.resource.data.room_id));
+      allow update: if isSignedIn() &&
+                       isValidRoomJoinLookup(request.resource.data) &&
+                       request.resource.data.room_id == resource.data.room_id &&
+                       (isOwner(resource.data.room_id) ||
+                        isRoomCreatorAfter(resource.data.room_id));
+      allow delete: if isSignedIn() &&
+                       (isOwner(resource.data.room_id) ||
+                        isRoomCreator(resource.data.room_id));
     }
 
-    // Rooms: active members can get non-deleted room by ID; list/create/delete forbidden on client;
-    // ONLY active OWNER can update non-deleted room settings/branding (never join_code).
+    // Rooms
     match /rooms/{roomId} {
-      allow get: if isActiveMember(roomId) &&
-                    resource.data.get('is_deleted', false) != true;
-      allow list: if false;
-      allow create, delete: if false;
+      allow read: if isActiveMember(roomId) ||
+                     (isSignedIn() && resource.data.created_by_user_id == request.auth.uid);
+      allow create: if isSignedIn() &&
+                       request.resource.data.created_by_user_id == request.auth.uid &&
+                       isValidRoom(request.resource.data);
       allow update: if isOwner(roomId) &&
-                       resource.data.get('is_deleted', false) != true &&
-                       isValidRoom(request.resource.data, roomId) &&
-                       areImmutableFieldsUnchanged(['id', 'created_by', 'created_at', 'is_deleted']) &&
-                       request.resource.data.updated_at == request.time;
+                       isValidRoom(request.resource.data) &&
+                       areImmutableFieldsUnchanged(['created_by_user_id']);
+      allow delete: if isOwner(roomId);
     }
 
-    // Room secrets (join_code): strictly active OWNER get-only; all other roles/rooms denied
+    // Room secrets (join code, etc.)
     match /room_secrets/{roomId} {
-      allow get: if isOwner(roomId);
-      allow list, write: if false;
+      allow read: if isOwner(roomId) || isRoomCreator(roomId);
+      allow create: if (isOwner(roomId) || isRoomCreatorAfter(roomId)) &&
+                       isValidRoomSecret(request.resource.data, roomId);
+      allow update: if (isOwner(roomId) || isRoomCreatorAfter(roomId)) &&
+                       isValidRoomSecret(request.resource.data, roomId);
+      allow delete: if isOwner(roomId) || isRoomCreator(roomId);
     }
 
-    // Memberships (${roomId}_${userId}): user can read own membership status;
-    // active OWNER/MANAGER can read room memberships; Staff/Viewer/non-members denied;
-    // all writes server-only.
+    // Memberships (deterministic doc ID: ${roomId}_${uid})
     match /memberships/{membershipId} {
-      allow get: if isSignedIn() &&
-                    resource != null &&
-                    (resource.data.user_id == request.auth.uid || isManagerOrOwner(resource.data.room_id));
-      allow list: if isSignedIn() &&
-                     (resource.data.user_id == request.auth.uid || isManagerOrOwner(resource.data.room_id));
-      allow create, update, delete: if false;
+      allow read: if isSignedIn() &&
+                     (resource.data.user_id == request.auth.uid ||
+                      isActiveMember(resource.data.room_id));
+      allow create: if isSignedIn() &&
+                       isValidMembership(request.resource.data, membershipId) &&
+                       (
+                         // Room creator bootstrapping own OWNER membership
+                         (request.resource.data.user_id == request.auth.uid &&
+                          request.resource.data.role == 'OWNER' &&
+                          isRoomCreatorAfter(request.resource.data.room_id))
+                         ||
+                         // Existing room OWNER adding a member
+                         isOwner(request.resource.data.room_id)
+                         ||
+                         // Invited user redeeming an ACTIVE invite for MANAGER or STAFF
+                         (request.resource.data.user_id == request.auth.uid &&
+                          request.resource.data.role in ['MANAGER', 'STAFF'] &&
+                          request.resource.data.status == 'ACTIVE' &&
+                          isValidInviteForJoin(request.resource.data))
+                       );
+      allow update: if isOwner(resource.data.room_id) &&
+                       isValidMembership(request.resource.data, membershipId) &&
+                       areImmutableFieldsUnchanged(['room_id', 'user_id']);
+      allow delete: if isOwner(resource.data.room_id);
     }
 
-    // Halls: active members can read non-deleted halls; MANAGER and OWNER can create/update; soft-delete only
-    match /halls/{hallId} {
-      allow get, list: if isActiveMember(resource.data.room_id) &&
-                          resource.data.get('is_deleted', false) != true;
-      allow create: if isManagerOrOwner(request.resource.data.room_id) &&
-                       isValidHall(request.resource.data, hallId) &&
-                       request.resource.data.get('is_deleted', false) == false &&
-                       request.resource.data.created_at == request.time &&
-                       request.resource.data.updated_at == request.time;
-      allow update: if isManagerOrOwner(resource.data.room_id) &&
-                       isValidHall(request.resource.data, hallId) &&
-                       areImmutableFieldsUnchanged(['id', 'room_id', 'created_at']) &&
-                       request.resource.data.updated_at == request.time;
-      allow delete: if false;
-    }
-
-    // Customers: active members can read non-deleted customers; STAFF+ can create/update;
-    // only MANAGER and OWNER can change is_deleted (soft-delete); hard delete denied.
-    match /customers/{customerId} {
-      allow get, list: if isActiveMember(resource.data.room_id) &&
-                          resource.data.get('is_deleted', false) != true;
-      allow create: if isStaffOrAbove(request.resource.data.room_id) &&
-                       isValidCustomer(request.resource.data, customerId) &&
-                       request.resource.data.get('is_deleted', false) == false &&
-                       request.resource.data.created_at == request.time &&
-                       request.resource.data.updated_at == request.time;
-      allow update: if isStaffOrAbove(resource.data.room_id) &&
-                       (resource.data.get('is_deleted', false) != true || isManagerOrOwner(resource.data.room_id)) &&
-                       isValidCustomer(request.resource.data, customerId) &&
-                       areImmutableFieldsUnchanged(['id', 'room_id', 'created_at']) &&
-                       request.resource.data.updated_at == request.time &&
-                       (request.resource.data.get('is_deleted', false) == resource.data.get('is_deleted', false) ||
-                        isManagerOrOwner(resource.data.room_id));
-      allow delete: if false;
-    }
-
-    // Bookings (operational fields only): active members can read non-deleted bookings;
-    // all writes go through trusted server transactions with atomic slot locking.
-    match /bookings/{bookingId} {
-      allow get, list: if isActiveMember(resource.data.room_id) &&
-                          resource.data.get('is_deleted', false) != true;
-      allow create, update, delete: if false;
-    }
-
-    // Booking slot locks: active members can read slot locks; all writes server-only
-    match /booking_slot_locks/{lockId} {
-      allow get, list: if isActiveMember(resource.data.room_id);
-      allow write: if false;
-    }
-
-    // Booking financials: strictly MANAGER and OWNER read-only; Staff and Viewer denied
-    match /booking_financials/{bookingId} {
-      allow get, list: if isManagerOrOwner(resource.data.room_id);
-      allow write: if false;
-    }
-
-    // Payments: strictly MANAGER and OWNER read-only; append-only via trusted server code
-    match /payments/{paymentId} {
-      allow get, list: if isManagerOrOwner(resource.data.room_id);
-      allow write: if false;
-    }
-
-    // Expenses (Costs): MANAGER and OWNER can read; MANAGER/OWNER can create, and STAFF can
-    // create ONLY when room.allow_staff_costs == true; never edited or deleted from client.
-    match /expenses/{expenseId} {
-      allow get, list: if isManagerOrOwner(resource.data.room_id);
-      allow create: if (
-                         isManagerOrOwner(request.resource.data.room_id) ||
-                         (isStaff(request.resource.data.room_id) &&
-                          roomAllowsStaffCosts(request.resource.data.room_id))
-                       ) &&
-                       isValidExpense(request.resource.data, expenseId);
-      allow update, delete: if false;
-    }
-
-    // Audit logs: strictly active OWNER read-only; Manager, Staff, Viewer denied; server append-only
-    match /audit_logs/{logId} {
-      allow get, list: if isOwner(resource.data.room_id);
-      allow write: if false;
-    }
-
-    // Member invites: strictly active OWNER read-only; server/sync-service write only
+    // Member invites (doc ID: uppercase invite code or UUID)
     match /member_invites/{inviteId} {
-      allow read, write: if isSyncService();
-      allow read: if isOwner(resource.data.room_id);
-      allow write: if false;
+      allow get: if isSignedIn();
+      allow list: if isSignedIn() && isOwner(resource.data.room_id);
+      allow create: if isSignedIn() &&
+                       isValidMemberInvite(request.resource.data) &&
+                       isOwner(request.resource.data.room_id);
+      allow update: if isSignedIn() &&
+                       isValidMemberInvite(request.resource.data) &&
+                       request.resource.data.room_id == resource.data.room_id &&
+                       (
+                         isOwner(resource.data.room_id) ||
+                         (resource.data.status == 'ACTIVE' &&
+                          request.resource.data.status == 'USED' &&
+                          request.resource.data.used_by_user_id == request.auth.uid &&
+                          areImmutableFieldsUnchanged(['room_id', 'role']))
+                       );
+      allow delete: if isSignedIn() && isOwner(resource.data.room_id);
     }
 
-    // Member devices: strictly active OWNER read-only; server/sync-service write only
-    match /member_devices/{deviceId} {
-      allow read, write: if isSyncService();
+    // Operational collections (active members read; OWNER/MANAGER/STAFF write)
+    match /halls/{hallId} {
+      allow read: if isActiveMember(resource.data.room_id);
+      allow create: if canEditOps(request.resource.data.room_id) &&
+                       isValidRoomScopedDoc(request.resource.data);
+      allow update: if canEditOps(resource.data.room_id) &&
+                       request.resource.data.room_id == resource.data.room_id &&
+                       isValidRoomScopedDoc(request.resource.data);
+      allow delete: if canEditOps(resource.data.room_id);
+    }
+
+    match /customers/{customerId} {
+      allow read: if isActiveMember(resource.data.room_id);
+      allow create: if canEditOps(request.resource.data.room_id) &&
+                       isValidRoomScopedDoc(request.resource.data);
+      allow update: if canEditOps(resource.data.room_id) &&
+                       request.resource.data.room_id == resource.data.room_id &&
+                       isValidRoomScopedDoc(request.resource.data);
+      allow delete: if canEditOps(resource.data.room_id);
+    }
+
+    match /bookings/{bookingId} {
+      allow read: if isActiveMember(resource.data.room_id);
+      allow create: if canEditOps(request.resource.data.room_id) &&
+                       isValidRoomScopedDoc(request.resource.data);
+      allow update: if canEditOps(resource.data.room_id) &&
+                       request.resource.data.room_id == resource.data.room_id &&
+                       isValidRoomScopedDoc(request.resource.data);
+      allow delete: if canEditOps(resource.data.room_id);
+    }
+
+    match /booking_slot_locks/{lockId} {
+      allow read: if isActiveMember(resource.data.room_id);
+      allow create: if canEditOps(request.resource.data.room_id) &&
+                       isValidRoomScopedDoc(request.resource.data);
+      allow update: if canEditOps(resource.data.room_id) &&
+                       request.resource.data.room_id == resource.data.room_id &&
+                       isValidRoomScopedDoc(request.resource.data);
+      allow delete: if canEditOps(resource.data.room_id);
+    }
+
+    match /booking_counters/{counterId} {
+      allow read: if isActiveMember(resource.data.room_id);
+      allow create: if canEditOps(request.resource.data.room_id) &&
+                       isValidRoomScopedDoc(request.resource.data);
+      allow update: if canEditOps(resource.data.room_id) &&
+                       request.resource.data.room_id == resource.data.room_id &&
+                       isValidRoomScopedDoc(request.resource.data);
+      allow delete: if canEditOps(resource.data.room_id);
+    }
+
+    match /receipt_counters/{counterId} {
+      allow read: if isActiveMember(resource.data.room_id);
+      allow create: if canEditOps(request.resource.data.room_id) &&
+                       isValidRoomScopedDoc(request.resource.data);
+      allow update: if canEditOps(resource.data.room_id) &&
+                       request.resource.data.room_id == resource.data.room_id &&
+                       isValidRoomScopedDoc(request.resource.data);
+      allow delete: if canEditOps(resource.data.room_id);
+    }
+
+    match /booking_history/{histId} {
+      allow read: if isActiveMember(resource.data.room_id);
+      allow create: if canEditOps(request.resource.data.room_id) &&
+                       isValidRoomScopedDoc(request.resource.data);
+      allow update: if canEditOps(resource.data.room_id) &&
+                       request.resource.data.room_id == resource.data.room_id &&
+                       isValidRoomScopedDoc(request.resource.data);
+      allow delete: if canEditOps(resource.data.room_id);
+    }
+
+    match /notifications/{notifId} {
+      allow read: if isActiveMember(resource.data.room_id);
+      allow create: if canEditOps(request.resource.data.room_id) &&
+                       isValidRoomScopedDoc(request.resource.data);
+      allow update: if canEditOps(resource.data.room_id) &&
+                       request.resource.data.room_id == resource.data.room_id &&
+                       isValidRoomScopedDoc(request.resource.data);
+      allow delete: if canEditOps(resource.data.room_id);
+    }
+
+    // User + room scoped operational collections
+    match /notification_reads/{readId} {
+      allow read: if isActiveMember(resource.data.room_id);
+      allow create: if isActiveMember(request.resource.data.room_id) &&
+                       request.resource.data.user_id == request.auth.uid &&
+                       isValidUserRoomScopedDoc(request.resource.data);
+      allow update: if isActiveMember(resource.data.room_id) &&
+                       request.resource.data.room_id == resource.data.room_id &&
+                       request.resource.data.user_id == resource.data.user_id &&
+                       (resource.data.user_id == request.auth.uid || canEditOps(resource.data.room_id)) &&
+                       isValidUserRoomScopedDoc(request.resource.data);
+      allow delete: if isActiveMember(resource.data.room_id) &&
+                       (resource.data.user_id == request.auth.uid || canEditOps(resource.data.room_id));
+    }
+
+    match /push_tokens/{tokenId} {
+      allow read: if isActiveMember(resource.data.room_id);
+      allow create: if isActiveMember(request.resource.data.room_id) &&
+                       request.resource.data.user_id == request.auth.uid &&
+                       isValidUserRoomScopedDoc(request.resource.data);
+      allow update: if isActiveMember(resource.data.room_id) &&
+                       request.resource.data.room_id == resource.data.room_id &&
+                       request.resource.data.user_id == resource.data.user_id &&
+                       (resource.data.user_id == request.auth.uid || canEditOps(resource.data.room_id)) &&
+                       isValidUserRoomScopedDoc(request.resource.data);
+      allow delete: if isActiveMember(resource.data.room_id) &&
+                       (resource.data.user_id == request.auth.uid || canEditOps(resource.data.room_id));
+    }
+
+    // Financial collections (strictly MANAGER and OWNER)
+    match /payments/{paymentId} {
+      allow read: if isManagerOrOwner(resource.data.room_id);
+      allow create: if isManagerOrOwner(request.resource.data.room_id) &&
+                       isValidRoomScopedDoc(request.resource.data);
+      allow update: if isManagerOrOwner(resource.data.room_id) &&
+                       request.resource.data.room_id == resource.data.room_id &&
+                       isValidRoomScopedDoc(request.resource.data);
+      allow delete: if isManagerOrOwner(resource.data.room_id);
+    }
+
+    match /booking_financials/{bookingId} {
+      allow read: if isManagerOrOwner(resource.data.room_id);
+      allow create: if isManagerOrOwner(request.resource.data.room_id) &&
+                       isValidRoomScopedDoc(request.resource.data);
+      allow update: if isManagerOrOwner(resource.data.room_id) &&
+                       request.resource.data.room_id == resource.data.room_id &&
+                       isValidRoomScopedDoc(request.resource.data);
+      allow delete: if isManagerOrOwner(resource.data.room_id);
+    }
+
+    // Expenses (Costs)
+    match /expenses/{expenseId} {
+      allow read: if isManagerOrOwner(resource.data.room_id) ||
+                     (isActiveMember(resource.data.room_id) &&
+                      resource.data.recorded_by_user_id == request.auth.uid);
+      allow create: if isValidExpense(request.resource.data) &&
+                       (
+                         isManagerOrOwner(request.resource.data.room_id) ||
+                         (canEditOps(request.resource.data.room_id) &&
+                          roomAllowsStaffCosts(request.resource.data.room_id) &&
+                          (!('recorded_by_user_id' in request.resource.data) ||
+                           request.resource.data.recorded_by_user_id == request.auth.uid))
+                       );
+      allow update: if isManagerOrOwner(resource.data.room_id) &&
+                       request.resource.data.room_id == resource.data.room_id &&
+                       isValidExpense(request.resource.data);
+      allow delete: if isManagerOrOwner(resource.data.room_id);
+    }
+
+    // Audit logs (OWNER read-only; active members append-only)
+    match /audit_logs/{logId} {
       allow read: if isOwner(resource.data.room_id);
-      allow write: if false;
+      allow create: if isActiveMember(request.resource.data.room_id) &&
+                       isValidAuditLog(request.resource.data);
+      allow update, delete: if false;
     }
 
     // Default deny all other paths and subcollections

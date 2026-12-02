@@ -1,29 +1,50 @@
 import { initializeApp, getApps, getApp, type FirebaseApp } from 'firebase/app';
 import { getFirestore, type Firestore } from 'firebase/firestore';
-import { getAuth, type Auth } from 'firebase/auth';
+import { initializeAuth, getAuth, type Auth } from 'firebase/auth';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+
+// React Native persistence helper from firebase/auth
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const { getReactNativePersistence } = require('firebase/auth') as {
+  getReactNativePersistence: (storage: typeof AsyncStorage) => any;
+};
 
 export const firebaseConfig = {
   apiKey: process.env.EXPO_PUBLIC_FIREBASE_API_KEY || '',
-  authDomain: process.env.EXPO_PUBLIC_FIREBASE_AUTH_DOMAIN || '',
-  projectId: process.env.EXPO_PUBLIC_FIREBASE_PROJECT_ID || '',
-  storageBucket: process.env.EXPO_PUBLIC_FIREBASE_STORAGE_BUCKET || '',
-  messagingSenderId: process.env.EXPO_PUBLIC_FIREBASE_MESSAGING_SENDER_ID || '',
-  appId: process.env.EXPO_PUBLIC_FIREBASE_APP_ID || '',
+  authDomain: process.env.EXPO_PUBLIC_FIREBASE_AUTH_DOMAIN || 'lily-4149d.firebaseapp.com',
+  projectId: process.env.EXPO_PUBLIC_FIREBASE_PROJECT_ID || 'lily-4149d',
+  storageBucket: process.env.EXPO_PUBLIC_FIREBASE_STORAGE_BUCKET || 'lily-4149d.firebasestorage.app',
+  messagingSenderId: process.env.EXPO_PUBLIC_FIREBASE_MESSAGING_SENDER_ID || '813735616221',
+  appId: process.env.EXPO_PUBLIC_FIREBASE_APP_ID || '1:813735616221:web:98d1baaeaa99662298c534',
 };
+
+export const GOOGLE_WEB_CLIENT_ID =
+  process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID ||
+  '813735616221-j4mn9ogrla2fjdfvcdudc8ce9sprcg6k.apps.googleusercontent.com';
 
 export const isFirebaseClientConfigured = Boolean(
   firebaseConfig.apiKey && firebaseConfig.authDomain && firebaseConfig.projectId
 );
 
-let app: FirebaseApp | null = null;
-let firestore: Firestore | null = null;
-let firebaseAuth: Auth | null = null;
+let app: FirebaseApp;
+let firestore: Firestore;
+let firebaseAuth: Auth;
 
-if (isFirebaseClientConfigured) {
-  app = getApps().length ? getApp() : initializeApp(firebaseConfig);
-  firestore = getFirestore(app);
+if (getApps().length === 0) {
+  app = initializeApp(firebaseConfig);
+  try {
+    firebaseAuth = initializeAuth(app, {
+      persistence: getReactNativePersistence(AsyncStorage),
+    });
+  } catch {
+    firebaseAuth = getAuth(app);
+  }
+} else {
+  app = getApp();
   firebaseAuth = getAuth(app);
 }
+
+firestore = getFirestore(app);
 
 export { app, firestore, firebaseAuth };
 export default app;

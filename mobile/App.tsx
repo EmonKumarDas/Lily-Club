@@ -30,8 +30,12 @@ import * as Updates from 'expo-updates';
 import * as Notifications from 'expo-notifications';
 import * as WebBrowser from 'expo-web-browser';
 import { useVideoPlayer, VideoView } from 'expo-video';
+import { GoogleSignin } from '@react-native-google-signin/google-signin';
+import { GoogleAuthProvider, signInWithCredential } from 'firebase/auth';
+import { doc, getDoc } from 'firebase/firestore';
 import NetInfo from '@react-native-community/netinfo';
 import { Ionicons } from '@expo/vector-icons';
+import { firebaseAuth, firestore, GOOGLE_WEB_CLIENT_ID } from './src/firebase';
 import { LIGHT_COLORS, DARK_COLORS, ThemeMode } from './src/theme';
 import {
   apiFetch,
@@ -60,6 +64,10 @@ import { DatePickerModal } from './src/components/DatePickerModal';
 import { SafeScreen, useResponsiveLayout } from './src/components/ScreenShell';
 
 SplashScreen.preventAutoHideAsync().catch(() => { });
+
+GoogleSignin.configure({
+  webClientId: GOOGLE_WEB_CLIENT_ID,
+});
 
 Notifications.setNotificationHandler({
   handleNotification: async () => ({
@@ -110,10 +118,9 @@ export default function App() {
     }
 
     try {
-      const serverUrl = await getServerUrl();
-      const resp = await fetch(`${serverUrl}/api/health`);
-      if (resp.ok) {
-        const data = await resp.json();
+      const snap = await getDoc(doc(firestore, 'app_config', 'version'));
+      if (snap.exists()) {
+        const data = snap.data();
         if (
           typeof data?.latestVersion === 'string' &&
           compareSemver(data.latestVersion, CLIENT_APP_VERSION) > 0 &&
@@ -132,7 +139,7 @@ export default function App() {
         }
       }
     } catch {
-      // Ignore health check errors when offline
+      // Ignore config check errors when offline
     }
 
     if (manual && !foundUpdate) {
@@ -561,12 +568,30 @@ function MainApp({ onCheckUpdates }: { onCheckUpdates: () => void }) {
     setAuthLoading(true);
     setServerError(null);
     try {
-      const tok = await getAuthToken();
-      if (!tok) {
+      await firebaseAuth.authStateReady();
+      const fbUser = firebaseAuth.currentUser;
+      if (!fbUser) {
+        await setAuthToken(null);
         setUser(null);
         setActiveRoom(null);
         return;
       }
+      // Verify the user is not disabled or deleted in Firebase Auth
+      try {
+        await fbUser.reload();
+      } catch (reloadErr: any) {
+        if (
+          reloadErr?.code === 'auth/user-disabled' ||
+          reloadErr?.code === 'auth/user-not-found' ||
+          reloadErr?.code === 'auth/user-token-expired'
+        ) {
+          await setAuthToken(null);
+          setUser(null);
+          setActiveRoom(null);
+          return;
+        }
+      }
+      await setAuthToken(fbUser.uid);
 
       const me = await apiFetch<{
         authenticated: boolean;
@@ -842,35 +867,29 @@ function MainApp({ onCheckUpdates }: { onCheckUpdates: () => void }) {
     actionLockRef.current = true;
     try {
       setAuthLoading(true);
-      const randPart = () => Math.random().toString(36).slice(2, 12);
-      const handoffId = `hnd_${Date.now()}_${randPart()}_${randPart()}_${randPart()}`.slice(0, 64);
-      pendingHandoffRef.current = handoffId;
-
-      if (pollTimerRef.current) clearInterval(pollTimerRef.current);
-      let ticks = 0;
-      pollTimerRef.current = setInterval(() => {
-        ticks++;
-        if (ticks > 60 || !pendingHandoffRef.current) {
-          if (pollTimerRef.current) clearInterval(pollTimerRef.current);
-          pollTimerRef.current = null;
-          pendingHandoffRef.current = null;
-          return;
-        }
-        void checkPendingGoogleHandoff();
-      }, 2000);
-
-      const res = await apiFetch<{ url: string }>(`/api/auth/google/url?handoffId=${encodeURIComponent(handoffId)}`);
-      if (res.url) {
-        try {
-          await WebBrowser.openAuthSessionAsync(res.url, 'lilycc://auth-complete');
-          await checkPendingGoogleHandoff();
-        } catch {
-          await Linking.openURL(res.url);
-        }
+      await GoogleSignin.hasPlayServices({ showPlayServicesUpdateDialog: true });
+      const signInRes: any = await GoogleSignin.signIn();
+      const idToken = signInRes?.data?.idToken || signInRes?.idToken;
+      if (!idToken) {
+        // User cancelled Google Sign-In dialog
+        return;
       }
+      const googleCredential = GoogleAuthProvider.credential(idToken);
+      const userCred = await signInWithCredential(firebaseAuth, googleCredential);
+      await setAuthToken(userCred.user.uid);
+      setActiveTab('home');
+      await loadSession();
     } catch (err: any) {
-      pendingHandoffRef.current = null;
-      Alert.alert(lang === 'bn' ? 'লগইন ব্যর্থ' : 'Login Failed', err.message);
+      if (err?.code === 'SIGN_IN_CANCELLED' || err?.code === '12501') {
+        return;
+      }
+      const msg =
+        err?.code === 'auth/user-disabled'
+          ? lang === 'bn'
+            ? 'আপনার অ্যাকাউন্ট নিষ্ক্রিয় করা হয়েছে। অ্যাডমিনের সাথে যোগাযোগ করুন।'
+            : 'Your account has been disabled. Please contact admin.'
+          : err?.message || 'Google Sign-In failed';
+      Alert.alert(lang === 'bn' ? 'লগইন ব্যর্থ' : 'Login Failed', msg);
     } finally {
       setAuthLoading(false);
       actionLockRef.current = false;
@@ -1302,6 +1321,7 @@ function MainApp({ onCheckUpdates }: { onCheckUpdates: () => void }) {
     try {
       await apiFetch('/api/auth/logout', { method: 'POST' });
     } catch { }
+    await GoogleSignin.signOut().catch(() => {});
     await setAuthToken(null);
     await clearAllMobileCachedData().catch(() => {});
     clearRoomMemory();

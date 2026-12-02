@@ -1,25 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { NativeModules } from 'react-native';
+import { firebaseApiDispatch } from './firebaseBackend';
 
-function detectExpoHostUrl(): string | null {
-  try {
-    const scriptURL: string | undefined = NativeModules?.SourceCode?.scriptURL;
-    if (typeof scriptURL === 'string') {
-      const match = scriptURL.match(/^https?:\/\/([^/:]+)(?::\d+)?/i);
-      const host = match?.[1];
-      if (host && host !== 'localhost' && host !== '127.0.0.1') {
-        if (host.includes('exp.direct') || host.includes('ngrok') || host.includes('loca.lt')) {
-          return null;
-        }
-        return `http://${host}:3000`;
-      }
-    }
-  } catch {}
-  return null;
-}
-
-const ENV_SERVER_URL = (process.env.EXPO_PUBLIC_API_URL || '').trim();
-export const DEFAULT_SERVER_URL = ENV_SERVER_URL || detectExpoHostUrl() || 'https://lilycc-api.onrender.com';
+export const DEFAULT_SERVER_URL = 'firebase://lily-4149d';
 const KEY_SERVER_URL = 'lily_mobile_server_url';
 const KEY_AUTH_TOKEN = 'lily_mobile_auth_token';
 export const CLIENT_APP_VERSION = '1.0.0';
@@ -47,11 +29,11 @@ export class ApiError extends Error {
 }
 
 export async function getServerUrl(): Promise<string> {
-  return DEFAULT_SERVER_URL.replace(/\/+$/, '');
+  return DEFAULT_SERVER_URL;
 }
 
 export async function setServerUrl(url: string): Promise<void> {
-  await AsyncStorage.setItem(KEY_SERVER_URL, url.trim().replace(/\/+$/, ''));
+  await AsyncStorage.setItem(KEY_SERVER_URL, url.trim());
 }
 
 export async function getAuthToken(): Promise<string | null> {
@@ -82,85 +64,21 @@ export function generateIdempotencyKey(prefix = 'mob'): string {
 export async function apiFetch<T = any>(
   endpoint: string,
   options: RequestInit & { idempotencyKey?: string } = {},
-  timeoutMs = 60000
+  _timeoutMs = 30000
 ): Promise<T> {
-  const baseUrl = await getServerUrl();
-  const token = await getAuthToken();
-
-  const headers: Record<string, string> = {
-    Accept: 'application/json',
-    'X-Client-Version': CLIENT_APP_VERSION,
-    ...((options.headers as Record<string, string>) || {}),
-  };
-
-  if (options.idempotencyKey) {
-    headers['X-Idempotency-Key'] = options.idempotencyKey;
-  }
-
-  if (options.body && !(options.body instanceof FormData) && !headers['Content-Type']) {
-    headers['Content-Type'] = 'application/json';
-  }
-  if (token) {
-    headers['Authorization'] = `Bearer ${token}`;
-  }
-
-  const method = (options.method || 'GET').toUpperCase();
-  const maxAttempts = method === 'GET' ? 2 : 1;
-
-  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
-
-    try {
-      const res = await fetch(`${baseUrl}${endpoint}`, {
-        ...options,
-        headers,
-        signal: controller.signal,
-      });
-      clearTimeout(timer);
-
-      const text = await res.text();
-      let data: any = {};
-      try {
-        data = text ? JSON.parse(text) : {};
-      } catch {
-        data = { messageEn: text };
-      }
-
-      if (!res.ok) {
-        if (attempt < maxAttempts && [502, 503, 504].includes(res.status)) {
-          await new Promise((r) => setTimeout(r, 2000));
-          continue;
-        }
-        if (res.status === 401 && token && endpoint !== '/api/auth/me') {
-          await setAuthToken(null);
-          onUnauthorizedHandler?.();
-        }
-        throw new ApiError(data.messageBn || data.messageEn || data.error || `HTTP ${res.status}`, {
-          status: res.status,
-          code: data.error,
-          isOffline: false,
-          data,
-        });
-      }
-      return data as T;
-    } catch (err: any) {
-      clearTimeout(timer);
-      if (err instanceof ApiError) throw err;
-
-      if (attempt < maxAttempts) {
-        await new Promise((r) => setTimeout(r, 2000));
-        continue;
-      }
-
-      throw new ApiError(
-        err?.name === 'AbortError'
-          ? 'সার্ভার চালু হতে সময় নিচ্ছে, অনুগ্রহ করে আবার চেষ্টা করুন।'
-          : 'ইন্টারনেট বা সার্ভারের সাথে সংযোগ নেই',
-        { isOffline: true, status: 0 }
-      );
+  try {
+    return await firebaseApiDispatch<T>(endpoint, options);
+  } catch (err: any) {
+    if (err instanceof ApiError) throw err;
+    const status = Number(err?.status || (err?.code === 'auth/user-disabled' ? 401 : 400));
+    if (status === 401 && endpoint !== '/api/auth/me') {
+      await setAuthToken(null);
+      onUnauthorizedHandler?.();
     }
+    throw new ApiError(err?.message || 'Firebase request failed', {
+      status,
+      code: err?.code,
+      isOffline: err?.code === 'unavailable' || err?.code === 'auth/network-request-failed',
+    });
   }
-
-  throw new ApiError('ইন্টারনেট বা সার্ভারের সাথে সংযোগ নেই', { isOffline: true, status: 0 });
 }

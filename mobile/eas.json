@@ -12,9 +12,6 @@
       },
       "ios": {
         "simulator": false
-      },
-      "env": {
-        "EXPO_PUBLIC_API_URL": "https://lilycc-api.onrender.com"
       }
     },
     "production": {
@@ -25,9 +22,6 @@
       },
       "ios": {
         "resourceClass": "m-medium"
-      },
-      "env": {
-        "EXPO_PUBLIC_API_URL": "https://lilycc-api.onrender.com"
       }
     },
     "production-apk": {
@@ -35,9 +29,6 @@
       "channel": "production",
       "android": {
         "buildType": "apk"
-      },
-      "env": {
-        "EXPO_PUBLIC_API_URL": "https://lilycc-api.onrender.com"
       }
     }
   },
