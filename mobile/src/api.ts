@@ -24,6 +24,11 @@ const KEY_SERVER_URL = 'lily_mobile_server_url';
 const KEY_AUTH_TOKEN = 'lily_mobile_auth_token';
 export const CLIENT_APP_VERSION = '1.0.0';
 
+let onUnauthorizedHandler: (() => void) | null = null;
+export function setOnUnauthorizedHandler(handler: (() => void) | null): void {
+  onUnauthorizedHandler = handler;
+}
+
 export class ApiError extends Error {
   status: number;
   isOffline: boolean;
@@ -126,6 +131,10 @@ export async function apiFetch<T = any>(
         if (attempt < maxAttempts && [502, 503, 504].includes(res.status)) {
           await new Promise((r) => setTimeout(r, 2000));
           continue;
+        }
+        if (res.status === 401 && token && endpoint !== '/api/auth/me') {
+          await setAuthToken(null);
+          onUnauthorizedHandler?.();
         }
         throw new ApiError(data.messageBn || data.messageEn || data.error || `HTTP ${res.status}`, {
           status: res.status,

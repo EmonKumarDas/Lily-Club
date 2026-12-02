@@ -100,15 +100,54 @@ export function getFirebaseProjectId(): string {
 }
 
 /**
+ * Checks whether a user is allowed to sign in / keep an active session based on
+ * Firebase Authentication status (blocks disabled or deleted Firebase Auth users).
+ */
+export async function verifyFirebaseAuthAccess(
+  emailRaw: string,
+  existingUserInDb: boolean
+): Promise<{ allowed: boolean; reason?: 'DISABLED' | 'DELETED' }> {
+  if (process.env.NODE_TEST_CONTEXT || process.argv.includes('--test')) {
+    return { allowed: true };
+  }
+  const email = (emailRaw || '').trim().toLowerCase();
+  if (!email || !email.includes('@')) return { allowed: true };
+
+  const activeMode = await ensureFirebaseBackend();
+  if (activeMode !== 'admin' || !adminApp) return { allowed: true };
+
+  try {
+    const auth = getAdminAuth(adminApp);
+    const existing = await auth.getUserByEmail(email);
+    if (existing.disabled) {
+      return { allowed: false, reason: 'DISABLED' };
+    }
+    return { allowed: true };
+  } catch (err: any) {
+    if (err?.code === 'auth/user-not-found') {
+      if (existingUserInDb && !email.endsWith('@member.lilycc.local')) {
+        return { allowed: false, reason: 'DELETED' };
+      }
+      return { allowed: true };
+    }
+    console.warn(`[Firebase Auth] Access check skipped for ${email}:`, err?.message);
+    return { allowed: true };
+  }
+}
+
+/**
  * Ensures a Google/app user exists in Firebase Authentication so they appear
  * in the Firebase Console Authentication -> Users list.
  */
-export async function syncUserToFirebaseAuth(user: {
-  id: string;
-  email: string;
-  name?: string | null;
-  picture?: string | null;
-}): Promise<void> {
+export async function syncUserToFirebaseAuth(
+  user: {
+    id: string;
+    email: string;
+    name?: string | null;
+    picture?: string | null;
+  },
+  allowCreate = true
+): Promise<void> {
   const email = (user.email || '').trim().toLowerCase();
   if (!email || !email.includes('@')) return;
 
@@ -135,6 +174,7 @@ export async function syncUserToFirebaseAuth(user: {
       syncedAuthEmails.add(email);
     } catch (err: any) {
       if (err?.code === 'auth/user-not-found') {
+        if (!allowCreate) return;
         try {
           await auth.createUser({
             uid: String(user.id),
@@ -322,7 +362,7 @@ export async function syncAllSqliteToFirestore(
     for (const u of users) {
       const email = String(u.email || '').trim().toLowerCase();
       if (email && !syncedAuthEmails.has(email)) {
-        await syncUserToFirebaseAuth(u);
+        await syncUserToFirebaseAuth(u, false);
       }
     }
 

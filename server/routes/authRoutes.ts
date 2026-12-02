@@ -33,7 +33,7 @@ import {
 } from '../memberAuth.js';
 import { createSession, getDb } from '../db.js';
 import { SESSION_COOKIE_NAME, CSRF_COOKIE_NAME, getSessionCookieOptions, getCsrfCookieOptions } from '../auth.js';
-import { syncUserToFirebaseAuth, syncAllSqliteToFirestore } from '../firebaseAdmin.js';
+import { syncUserToFirebaseAuth, syncAllSqliteToFirestore, verifyFirebaseAuthAccess } from '../firebaseAdmin.js';
 
 const router = Router();
 
@@ -95,6 +95,37 @@ router.get('/google/callback', async (req: Request, res: Response) => {
 
   try {
     const profile = await verifyGoogleAuthCode(code);
+    const normalizedEmail = profile.email.trim().toLowerCase();
+    const existingDbUser = getDb()
+      .prepare('SELECT id FROM users WHERE email = ? LIMIT 1')
+      .get(normalizedEmail) as { id: string } | undefined;
+
+    const fbAccess = await verifyFirebaseAuthAccess(normalizedEmail, Boolean(existingDbUser));
+    if (!fbAccess.allowed) {
+      if (existingDbUser?.id) {
+        getDb().prepare('DELETE FROM sessions WHERE user_id = ?').run(existingDbUser.id);
+      }
+      res.status(403).send(`
+        <!DOCTYPE html>
+        <html>
+          <head><meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" /><title>অ্যাকাউন্ট নিষ্ক্রিয় | Account Disabled</title></head>
+          <body style="font-family: -apple-system, BlinkMacSystemFont, sans-serif; background: #0b1410; color: #f8fafc; text-align: center; padding: 48px 24px;">
+            <div style="max-width: 380px; margin: 0 auto; background: #1f1416; border: 1px solid #7f1d1d; border-radius: 16px; padding: 28px 20px;">
+              <div style="font-size: 42px; margin-bottom: 12px;">⛔</div>
+              <h2 style="margin: 0 0 8px; color: #f87171;">প্রবেশাধিকার বন্ধ করা হয়েছে</h2>
+              <p style="margin: 0 0 22px; font-size: 14px; color: #cbd5e1;">
+                আপনার অ্যাকাউন্টটি নিষ্ক্রিয় বা মুছে ফেলা হয়েছে। অনুগ্রহ করে অ্যাডমিনের সাথে যোগাযোগ করুন।
+              </p>
+              <a href="lilycc://auth-complete" style="display: block; padding: 14px 20px; background: #dc2626; color: #ffffff; text-decoration: none; border-radius: 10px; font-weight: 800; font-size: 15px;">
+                অ্যাপে ফিরে যান
+              </a>
+            </div>
+          </body>
+        </html>
+      `);
+      return;
+    }
+
     const { user, session, token } = handleUserLoginSession(req, res, {
       google_id: profile.googleId,
       email: profile.email,
@@ -102,7 +133,7 @@ router.get('/google/callback', async (req: Request, res: Response) => {
       picture: profile.picture,
     });
     bindSessionDeviceAndReauth(session.id, { reauthAt: Date.now() });
-    void syncUserToFirebaseAuth(user);
+    void syncUserToFirebaseAuth(user, !existingDbUser);
     void syncAllSqliteToFirestore(getDb());
 
     // Check existing rooms for user (signing in proves identity ONLY; grants zero access without active membership)
@@ -257,7 +288,7 @@ router.post('/dev-login', (req: Request, res: Response) => {
 });
 
 // Current User & Active Session Info (checked live against DB on every call)
-router.get('/me', (req: Request, res: Response) => {
+router.get('/me', async (req: Request, res: Response) => {
   const auth = validateSessionRequest(req, res);
   if (!auth) {
     res.status(401).json({ authenticated: false });
@@ -265,6 +296,12 @@ router.get('/me', (req: Request, res: Response) => {
   }
 
   const { user, session } = auth;
+  const fbAccess = await verifyFirebaseAuthAccess(user.email, true);
+  if (!fbAccess.allowed) {
+    getDb().prepare('DELETE FROM sessions WHERE user_id = ?').run(user.id);
+    res.status(401).json({ authenticated: false, error: 'ACCOUNT_DISABLED' });
+    return;
+  }
   const userRooms = getUserRooms(user.id).map((r: any) => {
     if (r.role === 'OWNER' && r.member_status === 'ACTIVE') return r;
     const { join_code: _omit, ...safeRoom } = r;

@@ -40,6 +40,7 @@ import {
   generateIdempotencyKey,
   DEFAULT_SERVER_URL,
   CLIENT_APP_VERSION,
+  setOnUnauthorizedHandler,
 } from './src/api';
 import {
   formatDualDateFromYMD,
@@ -949,6 +950,24 @@ function MainApp() {
     setAllDuesList([]);
     setCalBookings([]);
   }, []);
+
+  // Automatically redirect to Login screen if any API call returns 401 (expired/revoked session)
+  useEffect(() => {
+    setOnUnauthorizedHandler(() => {
+      clearRoomMemory();
+      setRooms([]);
+      setLastActiveRoom(null);
+      setUser(null);
+      setActiveRoom(null);
+      showToast(
+        lang === 'bn'
+          ? 'সেশনের মেয়াদ শেষ হয়েছে, অনুগ্রহ করে আবার লগইন করুন।'
+          : 'Session expired. Please sign in again.',
+        'error'
+      );
+    });
+    return () => setOnUnauthorizedHandler(null);
+  }, [clearRoomMemory, lang, showToast]);
 
   const openRoomSelector = () => {
     if (activeRoom) setLastActiveRoom(activeRoom);
