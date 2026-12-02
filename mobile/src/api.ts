@@ -77,7 +77,7 @@ export function generateIdempotencyKey(prefix = 'mob'): string {
 export async function apiFetch<T = any>(
   endpoint: string,
   options: RequestInit & { idempotencyKey?: string } = {},
-  timeoutMs = 15000
+  timeoutMs = 60000
 ): Promise<T> {
   const baseUrl = await getServerUrl();
   const token = await getAuthToken();
@@ -99,43 +99,59 @@ export async function apiFetch<T = any>(
     headers['Authorization'] = `Bearer ${token}`;
   }
 
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const method = (options.method || 'GET').toUpperCase();
+  const maxAttempts = method === 'GET' ? 2 : 1;
 
-  try {
-    const res = await fetch(`${baseUrl}${endpoint}`, {
-      ...options,
-      headers,
-      signal: controller.signal,
-    });
-    clearTimeout(timer);
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
 
-    const text = await res.text();
-    let data: any = {};
     try {
-      data = text ? JSON.parse(text) : {};
-    } catch {
-      data = { messageEn: text };
-    }
-
-    if (!res.ok) {
-      throw new ApiError(data.messageBn || data.messageEn || data.error || `HTTP ${res.status}`, {
-        status: res.status,
-        code: data.error,
-        isOffline: false,
-        data,
+      const res = await fetch(`${baseUrl}${endpoint}`, {
+        ...options,
+        headers,
+        signal: controller.signal,
       });
-    }
-    return data as T;
-  } catch (err: any) {
-    clearTimeout(timer);
-    if (err instanceof ApiError) throw err;
+      clearTimeout(timer);
 
-    throw new ApiError(
-      err?.name === 'AbortError'
-        ? 'সার্ভার থেকে উত্তর পাওয়া যাচ্ছে না (Timeout)'
-        : 'ইন্টারনেট বা সার্ভারের সাথে সংযোগ নেই',
-      { isOffline: true, status: 0 }
-    );
+      const text = await res.text();
+      let data: any = {};
+      try {
+        data = text ? JSON.parse(text) : {};
+      } catch {
+        data = { messageEn: text };
+      }
+
+      if (!res.ok) {
+        if (attempt < maxAttempts && [502, 503, 504].includes(res.status)) {
+          await new Promise((r) => setTimeout(r, 2000));
+          continue;
+        }
+        throw new ApiError(data.messageBn || data.messageEn || data.error || `HTTP ${res.status}`, {
+          status: res.status,
+          code: data.error,
+          isOffline: false,
+          data,
+        });
+      }
+      return data as T;
+    } catch (err: any) {
+      clearTimeout(timer);
+      if (err instanceof ApiError) throw err;
+
+      if (attempt < maxAttempts) {
+        await new Promise((r) => setTimeout(r, 2000));
+        continue;
+      }
+
+      throw new ApiError(
+        err?.name === 'AbortError'
+          ? 'সার্ভার চালু হতে সময় নিচ্ছে, অনুগ্রহ করে আবার চেষ্টা করুন।'
+          : 'ইন্টারনেট বা সার্ভারের সাথে সংযোগ নেই',
+        { isOffline: true, status: 0 }
+      );
+    }
   }
+
+  throw new ApiError('ইন্টারনেট বা সার্ভারের সাথে সংযোগ নেই', { isOffline: true, status: 0 });
 }

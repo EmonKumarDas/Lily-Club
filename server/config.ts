@@ -129,25 +129,25 @@ export function validateConfig(env: Record<string, string | undefined> = process
     errors.push("Configuration error: 'FIELD_ENCRYPTION_KEY' must not be a placeholder in production.");
   }
 
-  // SESSION_IDLE_TIMEOUT_MINUTES
-  let sessionIdleTimeoutMinutes = 30;
+  // SESSION_IDLE_TIMEOUT_MINUTES (default 30 days = 43200 min for persistent mobile sessions)
+  let sessionIdleTimeoutMinutes = 43200;
   try {
     sessionIdleTimeoutMinutes = parsePositiveInteger(
       'SESSION_IDLE_TIMEOUT_MINUTES',
       env.SESSION_IDLE_TIMEOUT_MINUTES,
-      30
+      43200
     );
   } catch (err: any) {
     errors.push(err.message);
   }
 
-  // SESSION_ABSOLUTE_TIMEOUT_HOURS
-  let sessionAbsoluteTimeoutHours = 12;
+  // SESSION_ABSOLUTE_TIMEOUT_HOURS (default 30 days = 720 hours)
+  let sessionAbsoluteTimeoutHours = 720;
   try {
     sessionAbsoluteTimeoutHours = parsePositiveInteger(
       'SESSION_ABSOLUTE_TIMEOUT_HOURS',
       env.SESSION_ABSOLUTE_TIMEOUT_HOURS,
-      12
+      720
     );
   } catch (err: any) {
     errors.push(err.message);

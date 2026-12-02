@@ -1274,6 +1274,54 @@ function MainApp() {
     );
   };
 
+  // ==================== 2. SESSION LOADING / SERVER WAKE-UP SCREEN ====================
+  if (authLoading && !user) {
+    return (
+      <SafeScreen backgroundColor={colors.bg}>
+        <StatusBar barStyle={themeMode === 'dark' ? 'light-content' : 'dark-content'} />
+        <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: 28, gap: 14 }}>
+          <Image source={require('./assets/logo.png')} style={{ width: 72, height: 72 }} resizeMode="contain" />
+          <ActivityIndicator size="large" color="#0A7B3E" style={{ marginTop: 6 }} />
+          <Text style={{ fontSize: 17, fontWeight: '800', color: colors.text, textAlign: 'center' }}>
+            {lang === 'bn' ? 'তথ্য লোড হচ্ছে...' : 'Loading your data...'}
+          </Text>
+          <Text style={{ fontSize: 13, color: colors.textMuted, textAlign: 'center', lineHeight: 20, maxWidth: 290 }}>
+            {lang === 'bn'
+              ? 'সার্ভারের সাথে সংযোগ স্থাপন ও আপনার ডাটা লোড হচ্ছে। অনুগ্রহ করে কয়েক সেকেন্ড অপেক্ষা করুন।'
+              : 'Connecting to server and restoring your workspace. Please wait a few seconds.'}
+          </Text>
+        </View>
+      </SafeScreen>
+    );
+  }
+
+  if (serverError && !user) {
+    return (
+      <SafeScreen backgroundColor={colors.bg}>
+        <StatusBar barStyle={themeMode === 'dark' ? 'light-content' : 'dark-content'} />
+        <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: 28, gap: 14 }}>
+          <View style={{ width: 64, height: 64, borderRadius: 32, backgroundColor: colors.crimsonSoft, alignItems: 'center', justifyContent: 'center' }}>
+            <Ionicons name="cloud-offline-outline" size={32} color={colors.crimson} />
+          </View>
+          <Text style={{ fontSize: 17, fontWeight: '800', color: colors.text, textAlign: 'center' }}>
+            {lang === 'bn' ? 'সার্ভার চালু হতে সময় নিচ্ছে' : 'Server is waking up'}
+          </Text>
+          <Text style={{ fontSize: 13, color: colors.textMuted, textAlign: 'center', lineHeight: 20, maxWidth: 300 }}>
+            {serverError}
+          </Text>
+          <TouchableOpacity
+            onPress={() => loadSession()}
+            style={{ backgroundColor: '#0A7B3E', paddingHorizontal: 24, paddingVertical: 13, borderRadius: 14, marginTop: 4 }}
+          >
+            <Text style={{ color: '#FFFFFF', fontWeight: '800', fontSize: 14 }}>
+              {lang === 'bn' ? 'পুনরায় চেষ্টা করুন' : 'Try Again'}
+            </Text>
+          </TouchableOpacity>
+        </View>
+      </SafeScreen>
+    );
+  }
+
   // ==================== 2. LOGIN SCREEN ====================
   if (!user) {
     return (
@@ -1863,6 +1911,15 @@ function MainApp() {
             </TouchableOpacity>
           </View>
         </View>
+
+        {refreshing && (
+          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, paddingVertical: 6, backgroundColor: colors.primarySoft, borderBottomWidth: 1, borderBottomColor: colors.border }}>
+            <ActivityIndicator size="small" color={colors.primary} />
+            <Text style={{ fontSize: 12, fontWeight: '700', color: colors.primary }}>
+              {lang === 'bn' ? 'ডাটা লোড হচ্ছে...' : 'Loading data...'}
+            </Text>
+          </View>
+        )}
 
         {toastMsg && (
           <View

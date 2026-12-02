@@ -12,9 +12,9 @@ services:
       - key: DATABASE_URL
         value: ./data/lilycc.db
       - key: SESSION_IDLE_TIMEOUT_MINUTES
-        value: "30"
+        value: "43200"
       - key: SESSION_ABSOLUTE_TIMEOUT_HOURS
-        value: "12"
+        value: "720"
       - key: JOIN_RATE_LIMIT_MAX_ATTEMPTS
         value: "5"
       - key: JOIN_LOCKOUT_MINUTES
