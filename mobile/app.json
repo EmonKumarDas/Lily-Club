@@ -42,7 +42,8 @@
       ],
       "expo-sharing",
       "expo-notifications",
-      "expo-video"
+      "expo-video",
+      "expo-web-browser"
     ],
     "extra": {
       "eas": {

@@ -19,6 +19,7 @@ import {
   Share,
   AppState,
   Platform,
+  BackHandler,
 } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -27,6 +28,7 @@ import * as ImagePicker from 'expo-image-picker';
 import * as Clipboard from 'expo-clipboard';
 import * as Updates from 'expo-updates';
 import * as Notifications from 'expo-notifications';
+import * as WebBrowser from 'expo-web-browser';
 import { useVideoPlayer, VideoView } from 'expo-video';
 import NetInfo from '@react-native-community/netinfo';
 import { Ionicons } from '@expo/vector-icons';
@@ -91,13 +93,15 @@ export default function App() {
   >(null);
   const [reloadingUpdate, setReloadingUpdate] = useState(false);
 
-  const checkForAppUpdates = useCallback(async () => {
+  const checkForAppUpdates = useCallback(async (manual = false) => {
+    let foundUpdate = false;
     try {
       if (!__DEV__ && Updates.isEnabled) {
         const res = await Updates.checkForUpdateAsync();
         if (res.isAvailable) {
           await Updates.fetchUpdateAsync();
           setUpdatePopup({ kind: 'OTA' });
+          foundUpdate = true;
           return;
         }
       }
@@ -123,10 +127,19 @@ export default function App() {
             notesBn: data.releaseNotesBn,
             notesEn: data.releaseNotesEn,
           });
+          foundUpdate = true;
+          return;
         }
       }
     } catch {
       // Ignore health check errors when offline
+    }
+
+    if (manual && !foundUpdate) {
+      Alert.alert(
+        'আপডেট চেক সম্পন্ন',
+        'আপনি বর্তমানে অ্যাপের সর্বশেষ সংস্করণ ব্যবহার করছেন।'
+      );
     }
   }, []);
 
@@ -158,7 +171,7 @@ export default function App() {
 
   return (
     <>
-      <MainApp />
+      <MainApp onCheckUpdates={() => void checkForAppUpdates(true)} />
       <Modal
         visible={Boolean(updatePopup)}
         transparent
@@ -281,7 +294,7 @@ const VideoSplash: React.FC = () => {
   );
 };
 
-function MainApp() {
+function MainApp({ onCheckUpdates }: { onCheckUpdates: () => void }) {
   const { horizontalPad, summaryCardWidth, calCellSize } = useResponsiveLayout();
   const [themeMode, setThemeMode] = useState<ThemeMode>('light'); // Default white mode; persisted Pure Dark supported
   const [lang, setLang] = useState<'bn' | 'en'>('bn');
@@ -846,7 +859,12 @@ function MainApp() {
 
       const res = await apiFetch<{ url: string }>(`/api/auth/google/url?handoffId=${encodeURIComponent(handoffId)}`);
       if (res.url) {
-        await Linking.openURL(res.url);
+        try {
+          await WebBrowser.openAuthSessionAsync(res.url, 'lilycc://auth-complete');
+          await checkPendingGoogleHandoff();
+        } catch {
+          await Linking.openURL(res.url);
+        }
       }
     } catch (err: any) {
       pendingHandoffRef.current = null;
@@ -993,6 +1011,48 @@ function MainApp() {
     });
     return () => setOnUnauthorizedHandler(null);
   }, [clearRoomMemory, lang, showToast]);
+
+  // Prevent Android Back button from returning to Login screen while signed in
+  useEffect(() => {
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (!user) return false;
+      if (profileModalOpen) { setProfileModalOpen(false); return true; }
+      if (notificationsOpen) { setNotificationsOpen(false); return true; }
+      if (newBookingOpen) { setNewBookingOpen(false); return true; }
+      if (detailBookingId) { setDetailBookingId(null); return true; }
+      if (addCustOpen) { setAddCustOpen(false); return true; }
+      if (addExpenseOpen) { setAddExpenseOpen(false); return true; }
+      if (clubSettingsOpen) { setClubSettingsOpen(false); return true; }
+      if (teamAccessModalOpen) { setTeamAccessModalOpen(false); return true; }
+      if (custHistoryOpen) { setCustHistoryOpen(false); return true; }
+      if (createRoomOpen) { setCreateRoomOpen(false); return true; }
+      if (!activeRoom) {
+        if (lastActiveRoom) setActiveRoom(lastActiveRoom);
+        return true;
+      }
+      if (activeTab !== 'home') {
+        setActiveTab('home');
+        return true;
+      }
+      return false;
+    });
+    return () => sub.remove();
+  }, [
+    user,
+    activeRoom,
+    lastActiveRoom,
+    activeTab,
+    profileModalOpen,
+    notificationsOpen,
+    newBookingOpen,
+    detailBookingId,
+    addCustOpen,
+    addExpenseOpen,
+    clubSettingsOpen,
+    teamAccessModalOpen,
+    custHistoryOpen,
+    createRoomOpen,
+  ]);
 
   const openRoomSelector = () => {
     if (activeRoom) setLastActiveRoom(activeRoom);
@@ -1720,13 +1780,15 @@ function MainApp() {
         {renderOfflineBanner()}
           <View style={[styles.header, { backgroundColor: colors.headerBg, borderBottomColor: colors.border }]}>
             <View style={styles.headerBrand}>
-              <TouchableOpacity
-                onPress={() => (lastActiveRoom ? setActiveRoom(lastActiveRoom) : handleLogout())}
-                hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-                style={[styles.backIconBtn, { backgroundColor: colors.cardAlt, borderColor: colors.border }]}
-              >
-                <Ionicons name="chevron-back" size={20} color={colors.text} />
-              </TouchableOpacity>
+              {lastActiveRoom && (
+                <TouchableOpacity
+                  onPress={() => setActiveRoom(lastActiveRoom)}
+                  hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                  style={[styles.backIconBtn, { backgroundColor: colors.cardAlt, borderColor: colors.border }]}
+                >
+                  <Ionicons name="chevron-back" size={20} color={colors.text} />
+                </TouchableOpacity>
+              )}
               <Image source={require('./assets/logo.png')} style={styles.headerLogo} resizeMode="contain" />
               <View>
                 <Text style={[styles.headerTitle, { color: colors.text }]}>লিলি কমিউনিটি সেন্টার</Text>
@@ -3572,6 +3634,19 @@ function MainApp() {
                   </View>
                   <Text style={{ flex: 1, fontWeight: '800', color: colors.text, fontSize: 14 }}>
                     {lang === 'bn' ? 'অ্যাপটি শেয়ার করুন' : 'Share App'}
+                  </Text>
+                  <Ionicons name="chevron-forward" size={17} color={colors.textMuted} />
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  onPress={onCheckUpdates}
+                  style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border, flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14 }]}
+                >
+                  <View style={{ width: 38, height: 38, borderRadius: 11, backgroundColor: '#DCFCE7', alignItems: 'center', justifyContent: 'center' }}>
+                    <Ionicons name="cloud-download-outline" size={18} color="#0A7B3E" />
+                  </View>
+                  <Text style={{ flex: 1, fontWeight: '800', color: colors.text, fontSize: 14 }}>
+                    {lang === 'bn' ? 'অ্যাপ আপডেট চেক করুন' : 'Check for App Updates'}
                   </Text>
                   <Ionicons name="chevron-forward" size={17} color={colors.textMuted} />
                 </TouchableOpacity>
