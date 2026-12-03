@@ -1,13 +1,43 @@
 import { initializeApp, getApps, getApp, type FirebaseApp } from 'firebase/app';
 import { initializeFirestore, getFirestore, type Firestore } from 'firebase/firestore';
-import { initializeAuth, getAuth, type Auth } from 'firebase/auth';
+import * as FirebaseAuthNS from 'firebase/auth';
+import { initializeAuth, getAuth, type Auth, type Persistence } from 'firebase/auth';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
-// React Native persistence helper from firebase/auth
-// eslint-disable-next-line @typescript-eslint/no-var-requires
-const { getReactNativePersistence } = require('firebase/auth') as {
-  getReactNativePersistence: (storage: typeof AsyncStorage) => any;
-};
+function buildReactNativePersistence(storage: typeof AsyncStorage): Persistence {
+  const nativeHelper = (FirebaseAuthNS as any)?.getReactNativePersistence;
+  if (typeof nativeHelper === 'function') {
+    return nativeHelper(storage);
+  }
+  const StoragePersistence = class {
+    static type = 'LOCAL' as const;
+    readonly type = 'LOCAL' as const;
+    async _isAvailable(): Promise<boolean> {
+      try {
+        if (!storage) return false;
+        const testKey = '__lily_fb_auth_avail__';
+        await storage.setItem(testKey, '1');
+        await storage.removeItem(testKey);
+        return true;
+      } catch {
+        return false;
+      }
+    }
+    _set(key: string, value: unknown): Promise<void> {
+      return storage.setItem(key, JSON.stringify(value));
+    }
+    async _get<T>(key: string): Promise<T | null> {
+      const json = await storage.getItem(key);
+      return json ? (JSON.parse(json) as T) : null;
+    }
+    _remove(key: string): Promise<void> {
+      return storage.removeItem(key);
+    }
+    _addListener(): void {}
+    _removeListener(): void {}
+  };
+  return StoragePersistence as unknown as Persistence;
+}
 
 export const firebaseConfig = {
   apiKey: process.env.EXPO_PUBLIC_FIREBASE_API_KEY || '',
@@ -34,7 +64,7 @@ if (getApps().length === 0) {
   app = initializeApp(firebaseConfig);
   try {
     firebaseAuth = initializeAuth(app, {
-      persistence: getReactNativePersistence(AsyncStorage),
+      persistence: buildReactNativePersistence(AsyncStorage),
     });
   } catch {
     firebaseAuth = getAuth(app);

@@ -281,12 +281,20 @@ export default function App() {
   );
 }
 
-const VideoSplash: React.FC = () => {
+const VideoSplash: React.FC<{ onDone?: () => void }> = ({ onDone }) => {
   const player = useVideoPlayer(require('./assets/splash_animation.mp4'), (p) => {
     p.loop = false;
     p.muted = true;
     p.play();
   });
+
+  useEffect(() => {
+    if (!onDone) return;
+    const sub = player.addListener('playToEnd', () => {
+      onDone();
+    });
+    return () => sub.remove();
+  }, [player, onDone]);
 
   return (
     <View style={{ flex: 1, backgroundColor: '#FFFFFF' }}>
@@ -333,6 +341,7 @@ function MainApp({ onCheckUpdates }: { onCheckUpdates: () => void }) {
 
   // Auth & Room State
   const [authLoading, setAuthLoading] = useState(true);
+  const [firebaseReady, setFirebaseReady] = useState(false);
   const [user, setUser] = useState<any | null>(null);
   const [rooms, setRooms] = useState<any[]>([]);
   const [activeRoom, setActiveRoom] = useState<any | null>(null);
@@ -511,7 +520,7 @@ function MainApp({ onCheckUpdates }: { onCheckUpdates: () => void }) {
   }, [activeRoom?.id]);
 
   useEffect(() => {
-    if (!activeRoom?.id) return;
+    if (!activeRoom?.id || !firebaseReady) return;
     void loadNotifications(activeRoom.id);
 
     let cancelled = false;
@@ -553,7 +562,7 @@ function MainApp({ onCheckUpdates }: { onCheckUpdates: () => void }) {
       cancelled = true;
       sub.remove();
     };
-  }, [activeRoom?.id, loadNotifications]);
+  }, [activeRoom?.id, firebaseReady, loadNotifications]);
 
   // Monitor device connectivity
   useEffect(() => {
@@ -583,7 +592,10 @@ function MainApp({ onCheckUpdates }: { onCheckUpdates: () => void }) {
             if (rawRoomCache) {
               const rc = JSON.parse(rawRoomCache);
               if (rc.dashboard) setDashboard(rc.dashboard);
-              if (rc.bookings) setBookings(rc.bookings);
+              if (rc.bookings) {
+                setBookings(rc.bookings);
+                if (rc.calBookings) setCalBookings(rc.calBookings);
+              }
               if (rc.halls) setHalls(rc.halls);
               if (rc.customers) setCustomers(rc.customers);
               if (rc.report) {
@@ -594,6 +606,10 @@ function MainApp({ onCheckUpdates }: { onCheckUpdates: () => void }) {
                 setExpenses(rc.expenses);
                 setPeriodExpenses(rc.expenses);
               }
+              if (rc.allDuesList) setAllDuesList(rc.allDuesList);
+              if (rc.periodPayments) setPeriodPayments(rc.periodPayments);
+              if (typeof rc.periodPaymentsTotal === 'number') setPeriodPaymentsTotal(rc.periodPaymentsTotal);
+              if (rc.periodBookings) setPeriodBookings(rc.periodBookings);
             }
           }
         }
@@ -609,16 +625,44 @@ function MainApp({ onCheckUpdates }: { onCheckUpdates: () => void }) {
     try {
       await Promise.race([
         firebaseAuth.authStateReady(),
-        new Promise((resolve) => setTimeout(resolve, 6000)),
+        new Promise((resolve) => setTimeout(resolve, 15000)),
       ]);
-      const fbUser = firebaseAuth.currentUser;
+      let fbUser = firebaseAuth.currentUser;
+
+      // Seamless silent Google Sign-In recovery if native Google account is still signed in
       if (!fbUser) {
+        try {
+          if (GoogleSignin.hasPreviousSignIn()) {
+            const silentRes: any = await GoogleSignin.signInSilently();
+            const idToken = silentRes?.data?.idToken || silentRes?.idToken;
+            if (idToken) {
+              const cred = await signInWithCredential(
+                firebaseAuth,
+                GoogleAuthProvider.credential(idToken)
+              );
+              fbUser = cred.user;
+            }
+          }
+        } catch {
+          // Ignore silent sign-in failure when offline; keep cached session if present
+        }
+      }
+
+      if (!fbUser) {
+        if (restoredFromCache && GoogleSignin.hasPreviousSignIn()) {
+          // Offline with valid previous Google login & local cache: stay on Home!
+          return;
+        }
+        setFirebaseReady(false);
         await AsyncStorage.removeItem('lily_cached_session_v2').catch(() => {});
         await setAuthToken(null);
         setUser(null);
         setActiveRoom(null);
         return;
       }
+
+      setFirebaseReady(true);
+
       // Verify in background (non-blocking) whether user was disabled/deleted in Firebase Auth
       void fbUser.reload().catch((reloadErr: any) => {
         if (
@@ -626,6 +670,7 @@ function MainApp({ onCheckUpdates }: { onCheckUpdates: () => void }) {
           reloadErr?.code === 'auth/user-not-found' ||
           reloadErr?.code === 'auth/user-token-expired'
         ) {
+          setFirebaseReady(false);
           void AsyncStorage.removeItem('lily_cached_session_v2').catch(() => {});
           void setAuthToken(null);
           setUser(null);
@@ -666,6 +711,7 @@ function MainApp({ onCheckUpdates }: { onCheckUpdates: () => void }) {
       ).catch(() => {});
     } catch (err: any) {
       if (err?.status === 401) {
+        setFirebaseReady(false);
         await AsyncStorage.removeItem('lily_cached_session_v2').catch(() => {});
         await setAuthToken(null);
         setUser(null);
@@ -694,65 +740,93 @@ function MainApp({ onCheckUpdates }: { onCheckUpdates: () => void }) {
       void loadSession();
       setTimeout(() => {
         setShowSplash(false);
-      }, 4000);
+      }, 2200);
     })();
   }, [loadSession, splashScale, splashOpacity, splashPulse]);
 
   const loadRoomData = useCallback(async () => {
-    if (!activeRoom) return;
+    if (!activeRoom || !firebaseReady) return;
     setServerError(null);
     setRefreshing(true);
     try {
-      const [dashRes, bRes, hRes, cRes] = await Promise.all([
+      const canLoadMoney = activeRole === 'OWNER' || activeRole === 'MANAGER';
+      const nowYMD = getTodayDhakaYMD();
+      const ym = nowYMD.slice(0, 7);
+      const [yNum, mNum] = ym.split('-').map(Number);
+      const lastDay = String(new Date(Date.UTC(yNum, mNum, 0)).getUTCDate()).padStart(2, '0');
+      const monthFrom = `${ym}-01`;
+      const monthTo = `${ym}-${lastDay}`;
+
+      const [dashRes, bRes, hRes, cRes, repRes, expRes, payRes, allRepRes] = await Promise.all([
         apiFetch<{ dashboard: any }>(`/api/rooms/${activeRoom.id}/dashboard`),
-        apiFetch<{ bookings: any[] }>(`/api/rooms/${activeRoom.id}/bookings?limit=200`),
+        apiFetch<{ bookings: any[] }>(`/api/rooms/${activeRoom.id}/bookings?limit=500`),
         apiFetch<{ halls: any[] }>(`/api/rooms/${activeRoom.id}/halls`),
-        apiFetch<{ customers: any[] }>(`/api/rooms/${activeRoom.id}/customers?limit=150`),
+        apiFetch<{ customers: any[] }>(`/api/rooms/${activeRoom.id}/customers?limit=300`),
+        canLoadMoney
+          ? apiFetch<{ report: any }>(`/api/rooms/${activeRoom.id}/reports?dateFrom=${monthFrom}&dateTo=${monthTo}`).catch(() => null)
+          : Promise.resolve(null),
+        canLoadMoney
+          ? apiFetch<{ expenses: any[] }>(`/api/rooms/${activeRoom.id}/expenses?dateFrom=${monthFrom}&dateTo=${monthTo}`).catch(() => null)
+          : Promise.resolve(null),
+        canLoadMoney
+          ? apiFetch<{ payments: any[]; netTotalAmount: number }>(`/api/rooms/${activeRoom.id}/payments?dateFrom=${monthFrom}&dateTo=${monthTo}`).catch(() => null)
+          : Promise.resolve(null),
+        canLoadMoney
+          ? apiFetch<{ report: any }>(`/api/rooms/${activeRoom.id}/reports?dateFrom=2020-01-01&dateTo=2035-12-31`).catch(() => null)
+          : Promise.resolve(null),
       ]);
+
+      const loadedBookings = bRes.bookings || [];
       setDashboard(dashRes.dashboard);
-      setBookings(bRes.bookings || []);
+      setBookings(loadedBookings);
       setHalls(hRes.halls || []);
       setCustomers(cRes.customers || []);
 
-      if (activeRole === 'OWNER' || activeRole === 'MANAGER') {
-        const todayYMD = dashRes.dashboard?.todayYMD || new Date().toISOString().slice(0, 10);
-        const ym = todayYMD.slice(0, 7);
-        if (!customFrom) setCustomFrom(`${ym}-01`);
-        if (!customTo) setCustomTo(todayYMD);
+      if (canLoadMoney) {
+        if (!customFrom) setCustomFrom(monthFrom);
+        if (!customTo) setCustomTo(monthTo);
         if (dashRes.dashboard?.currentMonthYM && !calMonthYM) {
           setCalMonthYM(dashRes.dashboard.currentMonthYM);
         }
-        const [repRes, expRes, allRepRes] = await Promise.all([
-          apiFetch<{ report: any }>(
-            `/api/rooms/${activeRoom.id}/reports?dateFrom=${ym}-01&dateTo=${ym}-31`
-          ).catch(() => null),
-          apiFetch<{ expenses: any[] }>(
-            `/api/rooms/${activeRoom.id}/expenses?dateFrom=${ym}-01&dateTo=${ym}-31&limit=100`
-          ).catch(() => null),
-          apiFetch<{ report: any }>(
-            `/api/rooms/${activeRoom.id}/reports?dateFrom=2020-01-01&dateTo=2035-12-31`
-          ).catch(() => null),
-        ]);
-        if (repRes) {
+        if (repRes?.report) {
           setReport(repRes.report);
-          setPeriodReport(repRes.report);
+          if (customFrom === monthFrom && customTo === monthTo) {
+            setPeriodReport(repRes.report);
+          }
         }
-        if (expRes) {
-          setExpenses(expRes.expenses || []);
-          setPeriodExpenses(expRes.expenses || []);
+        if (expRes?.expenses) {
+          setExpenses(expRes.expenses);
+          if (customFrom === monthFrom && customTo === monthTo) {
+            setPeriodExpenses(expRes.expenses);
+          }
         }
-        if (allRepRes?.report?.outstandingDuesList) {
-          setAllDuesList(allRepRes.report.outstandingDuesList);
+        if (payRes && customFrom === monthFrom && customTo === monthTo) {
+          setPeriodPayments(payRes.payments || []);
+          setPeriodPaymentsTotal(payRes.netTotalAmount ?? 0);
+          setPeriodBookings(
+            loadedBookings.filter(
+              (b) => b.status !== 'CANCELLED' && b.event_date >= monthFrom && b.event_date <= monthTo
+            )
+          );
         }
+        const duesList = allRepRes?.report?.outstandingDuesList || [];
+        setAllDuesList(duesList);
+
         await AsyncStorage.setItem(
           `lily_cached_room_v2_${activeRoom.id}`,
           JSON.stringify({
             dashboard: dashRes.dashboard,
-            bookings: bRes.bookings || [],
+            bookings: loadedBookings,
             halls: hRes.halls || [],
             customers: cRes.customers || [],
             report: repRes?.report || null,
             expenses: expRes?.expenses || [],
+            allDuesList: duesList,
+            periodPayments: payRes?.payments || [],
+            periodPaymentsTotal: payRes?.netTotalAmount ?? 0,
+            periodBookings: loadedBookings.filter(
+              (b) => b.status !== 'CANCELLED' && b.event_date >= monthFrom && b.event_date <= monthTo
+            ),
           })
         ).catch(() => {});
       } else {
@@ -760,7 +834,7 @@ function MainApp({ onCheckUpdates }: { onCheckUpdates: () => void }) {
           `lily_cached_room_v2_${activeRoom.id}`,
           JSON.stringify({
             dashboard: dashRes.dashboard,
-            bookings: bRes.bookings || [],
+            bookings: loadedBookings,
             halls: hRes.halls || [],
             customers: cRes.customers || [],
           })
@@ -773,18 +847,18 @@ function MainApp({ onCheckUpdates }: { onCheckUpdates: () => void }) {
     } finally {
       setRefreshing(false);
     }
-  }, [activeRoom, activeRole]);
+  }, [activeRoom, activeRole, firebaseReady, customFrom, customTo, calMonthYM]);
 
   useEffect(() => {
-    if (activeRoom) {
-      loadRoomData();
+    if (activeRoom && firebaseReady) {
+      void loadRoomData();
     }
-  }, [activeRoom, loadRoomData]);
+  }, [activeRoom?.id, activeRole, firebaseReady]);
 
   // Load Period-Specific Revenue, Payments & Expenses for Home Calendar Filter (Default = Running Month)
   const loadPeriodFinancials = useCallback(async () => {
-    if (!activeRoom || (activeRole !== 'OWNER' && activeRole !== 'MANAGER')) return;
-    const todayYMD = dashboard?.todayYMD || new Date().toISOString().slice(0, 10);
+    if (!activeRoom || !firebaseReady || (activeRole !== 'OWNER' && activeRole !== 'MANAGER')) return;
+    const todayYMD = dashboard?.todayYMD || getTodayDhakaYMD();
     const y = parseInt(todayYMD.slice(0, 4), 10);
     const m = parseInt(todayYMD.slice(5, 7), 10);
     const lastDay = new Date(y, m, 0).getDate();
@@ -806,21 +880,19 @@ function MainApp({ onCheckUpdates }: { onCheckUpdates: () => void }) {
       setPeriodPaymentsTotal(payRes.netTotalAmount ?? 0);
       setPeriodBookings((bRes.bookings || []).filter((b) => b.status !== 'CANCELLED'));
     } catch { }
-  }, [activeRoom, activeRole, customFrom, customTo, dashboard?.todayYMD]);
+  }, [activeRoom?.id, activeRole, firebaseReady, customFrom, customTo, dashboard?.todayYMD]);
 
   useEffect(() => {
-    if (activeRoom) loadPeriodFinancials();
-  }, [activeRoom, loadPeriodFinancials]);
+    if (activeRoom && firebaseReady) void loadPeriodFinancials();
+  }, [activeRoom?.id, firebaseReady, customFrom, customTo, loadPeriodFinancials]);
 
-  // Load Bookings for Swiped Calendar Month/Year
+  // Instant in-memory Calendar Month/Year filter (zero extra network roundtrips)
   useEffect(() => {
     if (!activeRoom || !/^\d{4}-\d{2}$/.test(calMonthYM)) return;
-    apiFetch<{ bookings: any[] }>(
-      `/api/rooms/${activeRoom.id}/bookings?dateFrom=${calMonthYM}-01&dateTo=${calMonthYM}-31&limit=200`
-    )
-      .then((res) => setCalBookings(res.bookings || []))
-      .catch(() => { });
-  }, [activeRoom, calMonthYM, bookings]);
+    const mFrom = `${calMonthYM}-01`;
+    const mTo = `${calMonthYM}-31`;
+    setCalBookings(bookings.filter((b) => b.event_date >= mFrom && b.event_date <= mTo));
+  }, [activeRoom?.id, calMonthYM, bookings]);
 
   const shiftCalMonth = useCallback((deltaMonths: number) => {
     const minYM = getTodayDhakaYMD().slice(0, 7);
@@ -1303,9 +1375,11 @@ function MainApp({ onCheckUpdates }: { onCheckUpdates: () => void }) {
   const handleLogoutAll = async () => {
     if (actionLockRef.current) return;
     actionLockRef.current = true;
+    setFirebaseReady(false);
     try {
       await apiFetch('/api/auth/logout-all', { method: 'POST' });
     } catch {}
+    await GoogleSignin.signOut().catch(() => {});
     await setAuthToken(null);
     await clearAllMobileCachedData().catch(() => {});
     clearRoomMemory();
@@ -1343,7 +1417,7 @@ function MainApp({ onCheckUpdates }: { onCheckUpdates: () => void }) {
         mediaTypes: ['images'],
         allowsEditing: true,
         aspect: [1, 1],
-        quality: 0.7,
+        quality: 0.45,
         base64: true,
       });
       if (res.canceled || !res.assets?.[0]) return;
@@ -1396,6 +1470,7 @@ function MainApp({ onCheckUpdates }: { onCheckUpdates: () => void }) {
   const handleLogout = async () => {
     if (actionLockRef.current) return;
     actionLockRef.current = true;
+    setFirebaseReady(false);
     try {
       await apiFetch('/api/auth/logout', { method: 'POST' });
     } catch { }
@@ -1412,7 +1487,7 @@ function MainApp({ onCheckUpdates }: { onCheckUpdates: () => void }) {
 
   // ==================== 1. ANIMATED MP4 SPLASH SCREEN ====================
   if (showSplash) {
-    return <VideoSplash />;
+    return <VideoSplash onDone={() => setShowSplash(false)} />;
   }
 
   // ==================== REUSABLE OFFLINE BANNER ====================
@@ -2141,9 +2216,25 @@ function MainApp({ onCheckUpdates }: { onCheckUpdates: () => void }) {
             const todayDayBooked = todayBookings.some((b) => b.slot === 'DAY' || b.slot === 'FULL');
             const todayNightBooked = todayBookings.some((b) => b.slot === 'NIGHT' || b.slot === 'FULL');
             const todayFreeCount = (todayDayBooked ? 0 : 1) + (todayNightBooked ? 0 : 1);
-            const collectedVal = Number(periodReport?.collected ?? report?.collected ?? 0);
-            const revenueVal = Number(periodReport?.revenue ?? dashboard?.summaryCards?.thisMonthRevenue ?? 0);
-            const dueVal = Number(dashboard?.summaryCards?.totalDueAmount ?? periodReport?.due ?? 0);
+            const collectedVal = Number(
+              periodReport?.collected ??
+                periodReport?.totalCollected ??
+                report?.collected ??
+                report?.totalCollected ??
+                0
+            );
+            const revenueVal = Number(
+              periodReport?.revenue ??
+                periodReport?.totalRevenue ??
+                dashboard?.summaryCards?.thisMonthRevenue ??
+                0
+            );
+            const dueVal = Number(
+              dashboard?.summaryCards?.totalDueAmount ??
+                periodReport?.due ??
+                periodReport?.totalDue ??
+                0
+            );
             const collectPct = revenueVal > 0 ? Math.min(100, Math.round((collectedVal / revenueVal) * 100)) : 0;
 
             return (
@@ -2313,7 +2404,13 @@ function MainApp({ onCheckUpdates }: { onCheckUpdates: () => void }) {
                     </View>
                     <View style={styles.homeStatBottom}>
                       <Text style={{ fontSize: 22, fontWeight: '800', color: colors.text }}>
-                        {lang === 'bn' ? toBanglaDigits(dashboard.summaryCards.pendingTentativeCount) : dashboard.summaryCards.pendingTentativeCount}
+                        {(() => {
+                          const cnt =
+                            dashboard.summaryCards.pendingTentativeCount ??
+                            dashboard.summaryCards.tentativeCount ??
+                            0;
+                          return lang === 'bn' ? toBanglaDigits(cnt) : cnt;
+                        })()}
                       </Text>
                       <Text style={{ fontSize: 11, fontWeight: '700', color: colors.textMuted }}>
                         {lang === 'bn' ? 'অপেক্ষমাণ' : 'Pending'}
@@ -2335,7 +2432,13 @@ function MainApp({ onCheckUpdates }: { onCheckUpdates: () => void }) {
                     </View>
                     <View style={styles.homeStatBottom}>
                       <Text style={{ fontSize: 22, fontWeight: '800', color: '#0A7B3E' }}>
-                        {dashboard.summaryCards.freeDaySlotsThisMonth}/{dashboard.summaryCards.freeNightSlotsThisMonth}
+                        {(() => {
+                          const fd = dashboard.summaryCards.freeDaySlotsThisMonth ?? 30;
+                          const fn = dashboard.summaryCards.freeNightSlotsThisMonth ?? 30;
+                          return lang === 'bn'
+                            ? `${toBanglaDigits(fd)}/${toBanglaDigits(fn)}`
+                            : `${fd}/${fn}`;
+                        })()}
                       </Text>
                       <Text style={{ fontSize: 11, fontWeight: '700', color: '#0A7B3E' }}>
                         {lang === 'bn' ? 'মাসিক খালি' : 'Monthly'}

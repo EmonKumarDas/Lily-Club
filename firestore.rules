@@ -40,12 +40,12 @@ service cloud.firestore {
     //   Fields: room_id (required, immutable), user_id (required, immutable),
     //           role (OWNER | MANAGER | STAFF | VIEWER),
     //           status (ACTIVE | PENDING | REJECTED | REMOVED | SUSPENDED),
-    //           invite_id (optional string, required when self-joining via invite).
+    //           invite_id (optional string 0..128, required >= 1 when self-joining via invite).
     //
     // Collection: member_invites/{inviteId}
     //   Document ID: Uppercase invite code or UUID.
     //   Fields: room_id (required, immutable), role (optional, immutable by non-owners),
-    //           status (ACTIVE | USED | REVOKED | EXPIRED), used_by_user_id.
+    //           status (ACTIVE | USED | REVOKED | EXPIRED), used_by_user_id (optional 0..128).
     //
     // Operational Collections (room-scoped, `room_id` required & immutable on update):
     //   halls, customers, bookings, booking_slot_locks, booking_counters,
@@ -54,8 +54,10 @@ service cloud.firestore {
     // User + Room Scoped Operational Collections (`room_id` & `user_id` required & immutable):
     //   notification_reads, push_tokens
     //
-    // Financial Collections (MANAGER/OWNER only, `room_id` required & immutable):
+    // Financial Collections (`room_id` required & immutable):
     //   payments, booking_financials
+    //   Get/List/Update/Delete: MANAGER/OWNER only.
+    //   Create: OWNER/MANAGER/STAFF (`canEditOps`) to support atomic booking creation.
     //
     // Expenses (`expenses/{expenseId}`):
     //   Read: MANAGER/OWNER, or active member who recorded the expense.
@@ -180,7 +182,7 @@ service cloud.firestore {
              isValidOptionalString(data, 'address', 0, 1000) &&
              isValidOptionalString(data, 'phone', 0, 50) &&
              isValidOptionalString(data, 'email', 0, 254) &&
-             isValidOptionalString(data, 'logo', 0, 250000) &&
+             isValidOptionalString(data, 'logo', 0, 800000) &&
              isValidOptionalString(data, 'primary_color', 0, 32) &&
              isValidOptionalString(data, 'default_language', 0, 16) &&
              isValidOptionalBool(data, 'allow_staff_costs') &&
@@ -206,7 +208,7 @@ service cloud.firestore {
              membershipId == data.room_id + '_' + data.user_id &&
              data.role in ['OWNER', 'MANAGER', 'STAFF', 'VIEWER'] &&
              data.status in ['ACTIVE', 'PENDING', 'REJECTED', 'REMOVED', 'SUSPENDED'] &&
-             isValidOptionalString(data, 'invite_id', 1, 128);
+             isValidOptionalString(data, 'invite_id', 0, 128);
     }
 
     function isValidInviteForJoin(data) {
@@ -226,7 +228,7 @@ service cloud.firestore {
              isValidId(data.room_id) &&
              (!('role' in data) || data.role in ['MANAGER', 'STAFF', 'VIEWER']) &&
              (!('status' in data) || data.status in ['ACTIVE', 'USED', 'REVOKED', 'EXPIRED']) &&
-             isValidOptionalString(data, 'used_by_user_id', 1, 128) &&
+             isValidOptionalString(data, 'used_by_user_id', 0, 128) &&
              isValidOptionalString(data, 'email', 0, 254);
     }
 
@@ -299,7 +301,9 @@ service cloud.firestore {
 
     // Rooms
     match /rooms/{roomId} {
-      allow read: if isActiveMember(roomId) ||
+      allow get: if isActiveMember(roomId) ||
+                    (isSignedIn() && resource != null && resource.data.created_by_user_id == request.auth.uid);
+      allow list: if isActiveMember(roomId) ||
                      (isSignedIn() && resource.data.created_by_user_id == request.auth.uid);
       allow create: if isSignedIn() &&
                        request.resource.data.created_by_user_id == request.auth.uid &&
@@ -322,7 +326,11 @@ service cloud.firestore {
 
     // Memberships (deterministic doc ID: ${roomId}_${uid})
     match /memberships/{membershipId} {
-      allow read: if isSignedIn() &&
+      allow get: if isSignedIn() &&
+                    (resource == null ||
+                     resource.data.user_id == request.auth.uid ||
+                     isActiveMember(resource.data.room_id));
+      allow list: if isSignedIn() &&
                      (resource.data.user_id == request.auth.uid ||
                       isActiveMember(resource.data.room_id));
       allow create: if isSignedIn() &&
@@ -341,6 +349,11 @@ service cloud.firestore {
                           request.resource.data.role in ['MANAGER', 'STAFF'] &&
                           request.resource.data.status == 'ACTIVE' &&
                           isValidInviteForJoin(request.resource.data))
+                         ||
+                         // Signed-in user submitting a PENDING VIEWER join request for themselves
+                         (request.resource.data.user_id == request.auth.uid &&
+                          request.resource.data.role == 'VIEWER' &&
+                          request.resource.data.status == 'PENDING')
                        );
       allow update: if isOwner(resource.data.room_id) &&
                        isValidMembership(request.resource.data, membershipId) &&
@@ -370,7 +383,8 @@ service cloud.firestore {
 
     // Operational collections (active members read; OWNER/MANAGER/STAFF write)
     match /halls/{hallId} {
-      allow read: if isActiveMember(resource.data.room_id);
+      allow get: if isSignedIn() && (resource == null || isActiveMember(resource.data.room_id));
+      allow list: if isActiveMember(resource.data.room_id);
       allow create: if canEditOps(request.resource.data.room_id) &&
                        isValidRoomScopedDoc(request.resource.data);
       allow update: if canEditOps(resource.data.room_id) &&
@@ -380,7 +394,8 @@ service cloud.firestore {
     }
 
     match /customers/{customerId} {
-      allow read: if isActiveMember(resource.data.room_id);
+      allow get: if isSignedIn() && (resource == null || isActiveMember(resource.data.room_id));
+      allow list: if isActiveMember(resource.data.room_id);
       allow create: if canEditOps(request.resource.data.room_id) &&
                        isValidRoomScopedDoc(request.resource.data);
       allow update: if canEditOps(resource.data.room_id) &&
@@ -390,7 +405,8 @@ service cloud.firestore {
     }
 
     match /bookings/{bookingId} {
-      allow read: if isActiveMember(resource.data.room_id);
+      allow get: if isSignedIn() && (resource == null || isActiveMember(resource.data.room_id));
+      allow list: if isActiveMember(resource.data.room_id);
       allow create: if canEditOps(request.resource.data.room_id) &&
                        isValidRoomScopedDoc(request.resource.data);
       allow update: if canEditOps(resource.data.room_id) &&
@@ -400,7 +416,8 @@ service cloud.firestore {
     }
 
     match /booking_slot_locks/{lockId} {
-      allow read: if isActiveMember(resource.data.room_id);
+      allow get: if isSignedIn() && (resource == null || isActiveMember(resource.data.room_id));
+      allow list: if isActiveMember(resource.data.room_id);
       allow create: if canEditOps(request.resource.data.room_id) &&
                        isValidRoomScopedDoc(request.resource.data);
       allow update: if canEditOps(resource.data.room_id) &&
@@ -410,7 +427,8 @@ service cloud.firestore {
     }
 
     match /booking_counters/{counterId} {
-      allow read: if isActiveMember(resource.data.room_id);
+      allow get: if isSignedIn() && (resource == null || isActiveMember(resource.data.room_id));
+      allow list: if isActiveMember(resource.data.room_id);
       allow create: if canEditOps(request.resource.data.room_id) &&
                        isValidRoomScopedDoc(request.resource.data);
       allow update: if canEditOps(resource.data.room_id) &&
@@ -420,7 +438,8 @@ service cloud.firestore {
     }
 
     match /receipt_counters/{counterId} {
-      allow read: if isActiveMember(resource.data.room_id);
+      allow get: if isSignedIn() && (resource == null || isActiveMember(resource.data.room_id));
+      allow list: if isActiveMember(resource.data.room_id);
       allow create: if canEditOps(request.resource.data.room_id) &&
                        isValidRoomScopedDoc(request.resource.data);
       allow update: if canEditOps(resource.data.room_id) &&
@@ -430,7 +449,8 @@ service cloud.firestore {
     }
 
     match /booking_history/{histId} {
-      allow read: if isActiveMember(resource.data.room_id);
+      allow get: if isSignedIn() && (resource == null || isActiveMember(resource.data.room_id));
+      allow list: if isActiveMember(resource.data.room_id);
       allow create: if canEditOps(request.resource.data.room_id) &&
                        isValidRoomScopedDoc(request.resource.data);
       allow update: if canEditOps(resource.data.room_id) &&
@@ -440,7 +460,8 @@ service cloud.firestore {
     }
 
     match /notifications/{notifId} {
-      allow read: if isActiveMember(resource.data.room_id);
+      allow get: if isSignedIn() && (resource == null || isActiveMember(resource.data.room_id));
+      allow list: if isActiveMember(resource.data.room_id);
       allow create: if canEditOps(request.resource.data.room_id) &&
                        isValidRoomScopedDoc(request.resource.data);
       allow update: if canEditOps(resource.data.room_id) &&
@@ -451,7 +472,13 @@ service cloud.firestore {
 
     // User + room scoped operational collections
     match /notification_reads/{readId} {
-      allow read: if isActiveMember(resource.data.room_id);
+      allow get: if isSignedIn() &&
+                    (resource == null ||
+                     resource.data.user_id == request.auth.uid ||
+                     isActiveMember(resource.data.room_id));
+      allow list: if isSignedIn() &&
+                     (resource.data.user_id == request.auth.uid ||
+                      isActiveMember(resource.data.room_id));
       allow create: if isActiveMember(request.resource.data.room_id) &&
                        request.resource.data.user_id == request.auth.uid &&
                        isValidUserRoomScopedDoc(request.resource.data);
@@ -465,7 +492,13 @@ service cloud.firestore {
     }
 
     match /push_tokens/{tokenId} {
-      allow read: if isActiveMember(resource.data.room_id);
+      allow get: if isSignedIn() &&
+                    (resource == null ||
+                     resource.data.user_id == request.auth.uid ||
+                     isActiveMember(resource.data.room_id));
+      allow list: if isSignedIn() &&
+                     (resource.data.user_id == request.auth.uid ||
+                      isActiveMember(resource.data.room_id));
       allow create: if isActiveMember(request.resource.data.room_id) &&
                        request.resource.data.user_id == request.auth.uid &&
                        isValidUserRoomScopedDoc(request.resource.data);
@@ -478,10 +511,11 @@ service cloud.firestore {
                        (resource.data.user_id == request.auth.uid || canEditOps(resource.data.room_id));
     }
 
-    // Financial collections (strictly MANAGER and OWNER)
+    // Financial collections (MANAGER/OWNER read/update/delete; OWNER/MANAGER/STAFF create for atomic bookings)
     match /payments/{paymentId} {
-      allow read: if isManagerOrOwner(resource.data.room_id);
-      allow create: if isManagerOrOwner(request.resource.data.room_id) &&
+      allow get: if isSignedIn() && (resource == null || isManagerOrOwner(resource.data.room_id));
+      allow list: if isManagerOrOwner(resource.data.room_id);
+      allow create: if canEditOps(request.resource.data.room_id) &&
                        isValidRoomScopedDoc(request.resource.data);
       allow update: if isManagerOrOwner(resource.data.room_id) &&
                        request.resource.data.room_id == resource.data.room_id &&
@@ -490,8 +524,9 @@ service cloud.firestore {
     }
 
     match /booking_financials/{bookingId} {
-      allow read: if isManagerOrOwner(resource.data.room_id);
-      allow create: if isManagerOrOwner(request.resource.data.room_id) &&
+      allow get: if isSignedIn() && (resource == null || isManagerOrOwner(resource.data.room_id));
+      allow list: if isManagerOrOwner(resource.data.room_id);
+      allow create: if canEditOps(request.resource.data.room_id) &&
                        isValidRoomScopedDoc(request.resource.data);
       allow update: if isManagerOrOwner(resource.data.room_id) &&
                        request.resource.data.room_id == resource.data.room_id &&
@@ -501,7 +536,12 @@ service cloud.firestore {
 
     // Expenses (Costs)
     match /expenses/{expenseId} {
-      allow read: if isManagerOrOwner(resource.data.room_id) ||
+      allow get: if isSignedIn() &&
+                    (resource == null ||
+                     isManagerOrOwner(resource.data.room_id) ||
+                     (isActiveMember(resource.data.room_id) &&
+                      resource.data.recorded_by_user_id == request.auth.uid));
+      allow list: if isManagerOrOwner(resource.data.room_id) ||
                      (isActiveMember(resource.data.room_id) &&
                       resource.data.recorded_by_user_id == request.auth.uid);
       allow create: if isValidExpense(request.resource.data) &&
@@ -520,7 +560,8 @@ service cloud.firestore {
 
     // Audit logs (OWNER read-only; active members append-only)
     match /audit_logs/{logId} {
-      allow read: if isOwner(resource.data.room_id);
+      allow get: if isSignedIn() && (resource == null || isOwner(resource.data.room_id));
+      allow list: if isOwner(resource.data.room_id);
       allow create: if isActiveMember(request.resource.data.room_id) &&
                        isValidAuditLog(request.resource.data);
       allow update, delete: if false;
