@@ -565,15 +565,55 @@ function MainApp({ onCheckUpdates }: { onCheckUpdates: () => void }) {
   }, []);
 
   const loadSession = useCallback(async () => {
-    setAuthLoading(true);
     setServerError(null);
+    let restoredFromCache = false;
+    try {
+      const rawCached = await AsyncStorage.getItem('lily_cached_session_v2');
+      if (rawCached) {
+        const parsed = JSON.parse(rawCached);
+        if (parsed?.user?.id) {
+          setUser(parsed.user);
+          setRooms(parsed.rooms || []);
+          setActiveRoom(parsed.activeRoom || null);
+          setActiveRole(parsed.activeRole || 'VIEWER');
+          setAuthLoading(false);
+          restoredFromCache = true;
+          if (parsed.activeRoom?.id) {
+            const rawRoomCache = await AsyncStorage.getItem(`lily_cached_room_v2_${parsed.activeRoom.id}`);
+            if (rawRoomCache) {
+              const rc = JSON.parse(rawRoomCache);
+              if (rc.dashboard) setDashboard(rc.dashboard);
+              if (rc.bookings) setBookings(rc.bookings);
+              if (rc.halls) setHalls(rc.halls);
+              if (rc.customers) setCustomers(rc.customers);
+              if (rc.report) {
+                setReport(rc.report);
+                setPeriodReport(rc.report);
+              }
+              if (rc.expenses) {
+                setExpenses(rc.expenses);
+                setPeriodExpenses(rc.expenses);
+              }
+            }
+          }
+        }
+      }
+    } catch {
+      // Ignore cache read error
+    }
+
+    if (!restoredFromCache) {
+      setAuthLoading(true);
+    }
+
     try {
       await Promise.race([
         firebaseAuth.authStateReady(),
-        new Promise((resolve) => setTimeout(resolve, 5000)),
+        new Promise((resolve) => setTimeout(resolve, 6000)),
       ]);
       const fbUser = firebaseAuth.currentUser;
       if (!fbUser) {
+        await AsyncStorage.removeItem('lily_cached_session_v2').catch(() => {});
         await setAuthToken(null);
         setUser(null);
         setActiveRoom(null);
@@ -586,6 +626,7 @@ function MainApp({ onCheckUpdates }: { onCheckUpdates: () => void }) {
           reloadErr?.code === 'auth/user-not-found' ||
           reloadErr?.code === 'auth/user-token-expired'
         ) {
+          void AsyncStorage.removeItem('lily_cached_session_v2').catch(() => {});
           void setAuthToken(null);
           setUser(null);
           setActiveRoom(null);
@@ -603,22 +644,33 @@ function MainApp({ onCheckUpdates }: { onCheckUpdates: () => void }) {
           activeMember: any;
         }>('/api/auth/me'),
         new Promise<never>((_, reject) =>
-          setTimeout(() => reject(new Error('সংযোগে সময় বেশি লাগছে, অনুগ্রহ করে পুনরায় চেষ্টা করুন।')), 12000)
+          setTimeout(() => reject(new Error('ইন্টারনেট সংযোগ ধীরগতির, অনুগ্রহ করে পুনরায় চেষ্টা করুন।')), 35000)
         ),
       ]);
 
+      const nextRooms = me.userRooms || me.rooms || [];
+      const nextActiveRoom = me.activeRoom || null;
+      const nextRole = me.activeMember?.role || 'VIEWER';
       setUser(me.user);
-      setRooms(me.userRooms || me.rooms || []);
-      setActiveRoom(me.activeRoom || null);
-      setActiveRole(me.activeMember?.role || 'VIEWER');
+      setRooms(nextRooms);
+      setActiveRoom(nextActiveRoom);
+      setActiveRole(nextRole);
+      await AsyncStorage.setItem(
+        'lily_cached_session_v2',
+        JSON.stringify({
+          user: me.user,
+          rooms: nextRooms,
+          activeRoom: nextActiveRoom,
+          activeRole: nextRole,
+        })
+      ).catch(() => {});
     } catch (err: any) {
-      if (err?.isOffline) {
-        setServerError(err.message);
-      } else if (err?.status === 401) {
+      if (err?.status === 401) {
+        await AsyncStorage.removeItem('lily_cached_session_v2').catch(() => {});
         await setAuthToken(null);
         setUser(null);
         setActiveRoom(null);
-      } else {
+      } else if (!restoredFromCache) {
         setServerError(err?.message || 'Connection error');
       }
     } finally {
@@ -692,6 +744,27 @@ function MainApp({ onCheckUpdates }: { onCheckUpdates: () => void }) {
         if (allRepRes?.report?.outstandingDuesList) {
           setAllDuesList(allRepRes.report.outstandingDuesList);
         }
+        await AsyncStorage.setItem(
+          `lily_cached_room_v2_${activeRoom.id}`,
+          JSON.stringify({
+            dashboard: dashRes.dashboard,
+            bookings: bRes.bookings || [],
+            halls: hRes.halls || [],
+            customers: cRes.customers || [],
+            report: repRes?.report || null,
+            expenses: expRes?.expenses || [],
+          })
+        ).catch(() => {});
+      } else {
+        await AsyncStorage.setItem(
+          `lily_cached_room_v2_${activeRoom.id}`,
+          JSON.stringify({
+            dashboard: dashRes.dashboard,
+            bookings: bRes.bookings || [],
+            halls: hRes.halls || [],
+            customers: cRes.customers || [],
+          })
+        ).catch(() => {});
       }
     } catch (err: any) {
       if (err?.isOffline) {
@@ -1389,8 +1462,8 @@ function MainApp({ onCheckUpdates }: { onCheckUpdates: () => void }) {
           </Text>
           <Text style={{ fontSize: 13, color: colors.textMuted, textAlign: 'center', lineHeight: 20, maxWidth: 290 }}>
             {lang === 'bn'
-              ? 'সার্ভারের সাথে সংযোগ স্থাপন ও আপনার ডাটা লোড হচ্ছে। অনুগ্রহ করে কয়েক সেকেন্ড অপেক্ষা করুন।'
-              : 'Connecting to server and restoring your workspace. Please wait a few seconds.'}
+              ? 'আপনার তথ্য ও বুকিং ডাটা লোড হচ্ছে। অনুগ্রহ করে একটু অপেক্ষা করুন।'
+              : 'Loading your workspace data. Please wait a moment.'}
           </Text>
         </View>
       </SafeScreen>
@@ -1406,7 +1479,7 @@ function MainApp({ onCheckUpdates }: { onCheckUpdates: () => void }) {
             <Ionicons name="cloud-offline-outline" size={32} color={colors.crimson} />
           </View>
           <Text style={{ fontSize: 17, fontWeight: '800', color: colors.text, textAlign: 'center' }}>
-            {lang === 'bn' ? 'সার্ভার চালু হতে সময় নিচ্ছে' : 'Server is waking up'}
+            {lang === 'bn' ? 'ইন্টারনেট সংযোগ ধীরগতির' : 'Slow Internet Connection'}
           </Text>
           <Text style={{ fontSize: 13, color: colors.textMuted, textAlign: 'center', lineHeight: 20, maxWidth: 300 }}>
             {serverError}
