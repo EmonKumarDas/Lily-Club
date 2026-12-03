@@ -146,8 +146,20 @@ async function loadRoomBookingsWithDetails(roomId: string, canSeeMoney: boolean)
         : Promise.resolve(null),
     ]);
 
+    const cleanField = (v: any) =>
+      typeof v === 'string' && v.startsWith('enc:v1:') ? '' : v;
+
     const custMap = new Map<string, any>();
-    cSnap.forEach((d) => custMap.set(d.id, { id: d.id, ...d.data() }));
+    cSnap.forEach((d) => {
+      const cd = d.data();
+      custMap.set(d.id, {
+        id: d.id,
+        ...cd,
+        phone: cleanField(cd.phone) || '',
+        alt_phone: cleanField(cd.alt_phone) || null,
+        address: cleanField(cd.address) || null,
+      });
+    });
     const hallMap = new Map<string, any>();
     hSnap.forEach((d) => hallMap.set(d.id, { id: d.id, ...d.data() }));
     const finMap = new Map<string, any>();
