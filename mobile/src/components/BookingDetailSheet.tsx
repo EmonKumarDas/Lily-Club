@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   Modal,
   View,
@@ -9,6 +9,7 @@ import {
   StyleSheet,
   ActivityIndicator,
   Alert,
+  Linking,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { SafeScreen } from './ScreenShell';
@@ -44,21 +45,29 @@ export const BookingDetailSheet: React.FC<BookingDetailSheetProps> = ({
   const [payAmount, setPayAmount] = useState('');
   const [payMethod, setPayMethod] = useState<'CASH' | 'BKASH' | 'NAGAD' | 'BANK'>('CASH');
   const [savingPay, setSavingPay] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
+  const [confirming, setConfirming] = useState(false);
   const [memoPayment, setMemoPayment] = useState<any | null>(null);
   const [memoVisible, setMemoVisible] = useState(false);
 
+  const payLockRef = useRef(false);
+  const statusLockRef = useRef(false);
+
   const canSeeMoney = role === 'OWNER' || role === 'MANAGER';
+  const canEditOps = role === 'OWNER' || role === 'MANAGER' || role === 'STAFF';
 
   const loadDetail = async () => {
     if (!bookingId || !room) return;
     setLoading(true);
     try {
-      const res = await apiFetch<{ booking: any }>(`/api/rooms/${room.id}/bookings/${bookingId}`);
+      const [res, pRes] = await Promise.all([
+        apiFetch<{ booking: any }>(`/api/rooms/${room.id}/bookings/${bookingId}`),
+        canSeeMoney
+          ? apiFetch<{ payments: any[] }>(`/api/rooms/${room.id}/bookings/${bookingId}/payments`)
+          : Promise.resolve({ payments: [] }),
+      ]);
       setBooking(res.booking);
-      if (canSeeMoney) {
-        const pRes = await apiFetch<{ payments: any[] }>(`/api/rooms/${room.id}/bookings/${bookingId}/payments`);
-        setPayments(pRes.payments || []);
-      }
+      setPayments(pRes.payments || []);
     } catch (err: any) {
       Alert.alert('Error', err.message);
     } finally {
@@ -67,19 +76,22 @@ export const BookingDetailSheet: React.FC<BookingDetailSheetProps> = ({
   };
 
   useEffect(() => {
-    if (bookingId) loadDetail();
-    else {
+    if (bookingId) {
+      void loadDetail();
+    } else {
       setBooking(null);
       setPayments([]);
     }
   }, [bookingId]);
 
   const handleRecordPayment = async () => {
+    if (payLockRef.current || savingPay) return;
     const amt = parseFloat(payAmount);
     if (!amt || amt <= 0 || !booking || !room) {
       Alert.alert(lang === 'bn' ? 'সঠিক পরিমাণ দিন' : 'Enter valid amount');
       return;
     }
+    payLockRef.current = true;
     setSavingPay(true);
     try {
       await apiFetch(`/api/rooms/${room.id}/bookings/${booking.id}/payments`, {
@@ -93,19 +105,81 @@ export const BookingDetailSheet: React.FC<BookingDetailSheetProps> = ({
       });
       setPayAmount('');
       await loadDetail();
-      onUpdated();
+      void onUpdated();
     } catch (err: any) {
       Alert.alert('Payment Error', err.message);
     } finally {
       setSavingPay(false);
+      payLockRef.current = false;
     }
   };
+
+  const handleConfirmBooking = async () => {
+    if (statusLockRef.current || confirming || cancelling || !booking || !room) return;
+    statusLockRef.current = true;
+    setConfirming(true);
+    try {
+      await apiFetch(`/api/rooms/${room.id}/bookings/${booking.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ status: 'CONFIRMED' }),
+      });
+      await loadDetail();
+      void onUpdated();
+    } catch (err: any) {
+      Alert.alert('Error', err.message);
+    } finally {
+      setConfirming(false);
+      statusLockRef.current = false;
+    }
+  };
+
+  const handleCancelBooking = () => {
+    if (statusLockRef.current || cancelling || confirming || !booking || !room) return;
+    Alert.alert(
+      lang === 'bn' ? 'বুকিং বাতিল করবেন?' : 'Cancel Booking?',
+      lang === 'bn'
+        ? 'বুকিংটি বাতিল করলে এই তারিখের স্লটটি পুনরায় খালি হয়ে যাবে এবং অন্য কেউ বুক করতে পারবে।'
+        : 'Cancelling this booking will immediately release the slot so it can be booked again.',
+      [
+        { text: lang === 'bn' ? 'না' : 'Keep Booking', style: 'cancel' },
+        {
+          text: lang === 'bn' ? 'হ্যাঁ, বাতিল করুন' : 'Yes, Cancel',
+          style: 'destructive',
+          onPress: async () => {
+            if (statusLockRef.current) return;
+            statusLockRef.current = true;
+            setCancelling(true);
+            try {
+              await apiFetch(`/api/rooms/${room.id}/bookings/${booking.id}/cancel`, {
+                method: 'POST',
+                body: JSON.stringify({ reason: 'Cancelled from mobile app' }),
+              });
+              void onUpdated();
+              onClose();
+            } catch (err: any) {
+              Alert.alert(lang === 'bn' ? 'বাতিল হয়নি' : 'Cancel Failed', err.message);
+            } finally {
+              setCancelling(false);
+              statusLockRef.current = false;
+            }
+          },
+        },
+      ]
+    );
+  };
+
+  const isCancelled = booking?.status === 'CANCELLED';
+  const isTentative = booking?.status === 'TENTATIVE';
 
   return (
     <Modal visible={Boolean(bookingId)} animationType="slide" onRequestClose={onClose}>
       <SafeScreen backgroundColor={colors.bg}>
         <View style={[styles.header, { backgroundColor: colors.headerBg, borderBottomColor: colors.border }]}>
-          <TouchableOpacity onPress={onClose} style={[styles.iconBtn, { flexDirection: 'row', alignItems: 'center', gap: 2 }]} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>
+          <TouchableOpacity
+            onPress={onClose}
+            style={[styles.iconBtn, { flexDirection: 'row', alignItems: 'center', gap: 2 }]}
+            hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+          >
             <Ionicons name="chevron-back" size={22} color={colors.text} />
             <Text style={{ color: colors.text, fontWeight: '700', fontSize: 14 }}>
               {lang === 'bn' ? 'পিছনে' : 'Back'}
@@ -133,12 +207,59 @@ export const BookingDetailSheet: React.FC<BookingDetailSheetProps> = ({
         {loading || !booking ? (
           <View style={styles.center}>
             <ActivityIndicator size="large" color={colors.primary} />
+            <Text style={{ color: colors.textMuted, fontSize: 13, fontWeight: '700', marginTop: 10 }}>
+              {lang === 'bn' ? 'বুকিং তথ্য লোড হচ্ছে...' : 'Loading booking details...'}
+            </Text>
           </View>
         ) : (
           <ScrollView contentContainerStyle={styles.body}>
             <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]}>
-              <Text style={[styles.hallName, { color: colors.primary }]}>{booking.hall_name}</Text>
+              <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                <Text style={[styles.hallName, { color: colors.primary }]}>{booking.hall_name}</Text>
+                <View
+                  style={{
+                    paddingHorizontal: 10,
+                    paddingVertical: 4,
+                    borderRadius: 10,
+                    backgroundColor: isCancelled ? '#FEE2E2' : isTentative ? '#FEF3C7' : '#DCFCE7',
+                  }}
+                >
+                  <Text
+                    style={{
+                      fontSize: 11,
+                      fontWeight: '800',
+                      color: isCancelled ? '#DC2626' : isTentative ? '#B45309' : '#0A7B3E',
+                    }}
+                  >
+                    {isCancelled
+                      ? lang === 'bn'
+                        ? 'বাতিল (Cancelled)'
+                        : 'Cancelled'
+                      : isTentative
+                      ? lang === 'bn'
+                        ? 'অস্থায়ী (Tentative)'
+                        : 'Tentative'
+                      : lang === 'bn'
+                      ? 'নিশ্চিত (Confirmed)'
+                      : 'Confirmed'}
+                  </Text>
+                </View>
+              </View>
+
               <Text style={[styles.custName, { color: colors.text }]}>{booking.customer_name}</Text>
+
+              {booking.customer_phone ? (
+                <TouchableOpacity
+                  onPress={() => Linking.openURL(`tel:${booking.customer_phone}`)}
+                  style={{ flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 2 }}
+                >
+                  <Ionicons name="call-outline" size={14} color={colors.primary} />
+                  <Text style={{ fontSize: 13, fontWeight: '700', color: colors.primary }}>
+                    {booking.customer_phone}
+                  </Text>
+                </TouchableOpacity>
+              ) : null}
+
               <Text style={[styles.subText, { color: colors.textMuted }]}>
                 📅 {formatDualDateFromYMD(booking.event_date, lang)}
               </Text>
@@ -146,6 +267,69 @@ export const BookingDetailSheet: React.FC<BookingDetailSheetProps> = ({
                 🕒 {booking.slot} • {formatTime12(booking.start_time, lang)} - {formatTime12(booking.end_time, lang)}
               </Text>
             </View>
+
+            {/* Confirm / Cancel Booking Action Row */}
+            {canEditOps && !isCancelled && (
+              <View style={{ flexDirection: 'row', gap: 10 }}>
+                {isTentative && (
+                  <TouchableOpacity
+                    onPress={handleConfirmBooking}
+                    disabled={confirming || cancelling}
+                    style={[
+                      styles.actionStatusBtn,
+                      {
+                        backgroundColor: '#0A7B3E',
+                        opacity: confirming || cancelling ? 0.7 : 1,
+                      },
+                    ]}
+                  >
+                    {confirming ? (
+                      <ActivityIndicator size="small" color="#fff" />
+                    ) : (
+                      <Ionicons name="checkmark-circle-outline" size={17} color="#fff" />
+                    )}
+                    <Text style={{ color: '#fff', fontWeight: '800', fontSize: 13 }}>
+                      {confirming
+                        ? lang === 'bn'
+                          ? 'নিশ্চিত হচ্ছে...'
+                          : 'Confirming...'
+                        : lang === 'bn'
+                        ? 'বুকিং নিশ্চিত করুন'
+                        : 'Confirm Booking'}
+                    </Text>
+                  </TouchableOpacity>
+                )}
+
+                <TouchableOpacity
+                  onPress={handleCancelBooking}
+                  disabled={cancelling || confirming}
+                  style={[
+                    styles.actionStatusBtn,
+                    {
+                      backgroundColor: '#FEE2E2',
+                      borderWidth: 1,
+                      borderColor: '#FCA5A5',
+                      opacity: cancelling || confirming ? 0.7 : 1,
+                    },
+                  ]}
+                >
+                  {cancelling ? (
+                    <ActivityIndicator size="small" color="#DC2626" />
+                  ) : (
+                    <Ionicons name="close-circle-outline" size={17} color="#DC2626" />
+                  )}
+                  <Text style={{ color: '#DC2626', fontWeight: '800', fontSize: 13 }}>
+                    {cancelling
+                      ? lang === 'bn'
+                        ? 'বাতিল হচ্ছে...'
+                        : 'Cancelling...'
+                      : lang === 'bn'
+                      ? 'বুকিং বাতিল করুন'
+                      : 'Cancel Booking'}
+                  </Text>
+                </TouchableOpacity>
+              </View>
+            )}
 
             {canSeeMoney && (
               <>
@@ -157,7 +341,10 @@ export const BookingDetailSheet: React.FC<BookingDetailSheetProps> = ({
                   <View style={[styles.moneyBox, { backgroundColor: colors.primarySoft, borderColor: colors.primary }]}>
                     <Text style={[styles.moneyLbl, { color: colors.primary }]}>{lang === 'bn' ? 'পরিশোধিত' : 'Paid'}</Text>
                     <Text style={[styles.moneyVal, { color: colors.primary }]}>
-                      {formatCurrency((booking.total_amount || 0) - (booking.due_amount || 0), lang)}
+                      {formatCurrency(
+                        booking.paid_amount ?? Math.max(0, (booking.total_amount || 0) - (booking.due_amount || 0)),
+                        lang
+                      )}
                     </Text>
                   </View>
                   <View style={[styles.moneyBox, { backgroundColor: colors.crimsonSoft, borderColor: colors.crimson }]}>
@@ -166,80 +353,95 @@ export const BookingDetailSheet: React.FC<BookingDetailSheetProps> = ({
                   </View>
                 </View>
 
-                {/* Record Payment */}
-                <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]}>
-                  <Text style={[styles.secTitle, { color: colors.text }]}>
-                    {lang === 'bn' ? 'পেমেন্ট গ্রহণ করুন' : 'Record Payment'}
-                  </Text>
-                  <TextInput
-                    value={payAmount}
-                    onChangeText={setPayAmount}
-                    keyboardType="numeric"
-                    placeholder={lang === 'bn' ? 'টাকার পরিমাণ (৳)' : 'Amount (৳)'}
-                    placeholderTextColor={colors.textMuted}
-                    style={[styles.input, { backgroundColor: colors.bg, borderColor: colors.border, color: colors.text }]}
-                  />
-                  <View style={styles.methodRow}>
-                    {(['CASH', 'BKASH', 'NAGAD', 'BANK'] as const).map((m) => (
-                      <TouchableOpacity
-                        key={m}
-                        onPress={() => setPayMethod(m)}
-                        style={[
-                          styles.methodChip,
-                          {
-                            backgroundColor: payMethod === m ? colors.primary : colors.bg,
-                            borderColor: payMethod === m ? colors.primary : colors.border,
-                          },
-                        ]}
-                      >
-                        <Text style={{ color: payMethod === m ? '#fff' : colors.text, fontSize: 11, fontWeight: '700' }}>
-                          {m}
+                {/* Record Payment (only when active, not cancelled) */}
+                {!isCancelled && (
+                  <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]}>
+                    <Text style={[styles.secTitle, { color: colors.text }]}>
+                      {lang === 'bn' ? 'পেমেন্ট গ্রহণ করুন' : 'Record Payment'}
+                    </Text>
+                    <TextInput
+                      value={payAmount}
+                      onChangeText={setPayAmount}
+                      keyboardType="numeric"
+                      placeholder={lang === 'bn' ? 'টাকার পরিমাণ (৳)' : 'Amount (৳)'}
+                      placeholderTextColor={colors.textMuted}
+                      style={[styles.input, { backgroundColor: colors.bg, borderColor: colors.border, color: colors.text }]}
+                    />
+                    <View style={styles.methodRow}>
+                      {(['CASH', 'BKASH', 'NAGAD', 'BANK'] as const).map((m) => (
+                        <TouchableOpacity
+                          key={m}
+                          onPress={() => setPayMethod(m)}
+                          style={[
+                            styles.methodChip,
+                            {
+                              backgroundColor: payMethod === m ? colors.primary : colors.bg,
+                              borderColor: payMethod === m ? colors.primary : colors.border,
+                            },
+                          ]}
+                        >
+                          <Text style={{ color: payMethod === m ? '#fff' : colors.text, fontSize: 11, fontWeight: '700' }}>
+                            {m}
+                          </Text>
+                        </TouchableOpacity>
+                      ))}
+                    </View>
+                    <TouchableOpacity
+                      onPress={handleRecordPayment}
+                      disabled={savingPay}
+                      style={[styles.payBtn, { backgroundColor: colors.primary, opacity: savingPay ? 0.75 : 1 }]}
+                    >
+                      {savingPay ? (
+                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                          <ActivityIndicator size="small" color="#fff" />
+                          <Text style={styles.payBtnText}>
+                            {lang === 'bn' ? 'পেমেন্ট সেভ হচ্ছে...' : 'Saving payment...'}
+                          </Text>
+                        </View>
+                      ) : (
+                        <Text style={styles.payBtnText}>
+                          {lang === 'bn' ? 'পেমেন্ট সেভ ও রিসিট তৈরি' : 'Save Payment & Receipt'}
                         </Text>
-                      </TouchableOpacity>
-                    ))}
+                      )}
+                    </TouchableOpacity>
                   </View>
-                  <TouchableOpacity
-                    onPress={handleRecordPayment}
-                    disabled={savingPay}
-                    style={[styles.payBtn, { backgroundColor: colors.primary }]}
-                  >
-                    {savingPay ? (
-                      <ActivityIndicator color="#fff" />
-                    ) : (
-                      <Text style={styles.payBtnText}>{lang === 'bn' ? 'পেমেন্ট সেভ ও রিসিট তৈরি' : 'Save Payment & Receipt'}</Text>
-                    )}
-                  </TouchableOpacity>
-                </View>
+                )}
 
                 {/* Payment Receipts */}
                 <Text style={[styles.secTitle, { color: colors.text, marginTop: 4 }]}>
                   {lang === 'bn' ? 'রিসিটসমূহ (ক্যাশ মেমো)' : 'Receipts (Cash Memo)'}
                 </Text>
-                {payments.map((p) => (
-                  <TouchableOpacity
-                    key={p.id}
-                    onPress={() => {
-                      setMemoPayment(p);
-                      setMemoVisible(true);
-                    }}
-                    style={[styles.receiptItem, { backgroundColor: colors.card, borderColor: colors.border }]}
-                  >
-                    <View>
-                      <Text style={{ fontWeight: '800', color: colors.crimson, fontSize: 13 }}>{p.receipt_number}</Text>
-                      <Text style={{ color: colors.textMuted, fontSize: 11 }}>
-                        {formatDualDateFromYMD(p.payment_date, lang)} • {p.method}
-                      </Text>
-                    </View>
-                    <View style={{ alignItems: 'flex-end' }}>
-                      <Text style={{ fontWeight: '800', color: colors.primary, fontSize: 14 }}>
-                        {formatCurrency(p.amount, lang)}
-                      </Text>
-                      <Text style={{ color: colors.gold, fontSize: 11, fontWeight: '700' }}>
-                        {lang === 'bn' ? 'চুক্তিপত্র দেখুন →' : 'View Memo →'}
-                      </Text>
-                    </View>
-                  </TouchableOpacity>
-                ))}
+                {payments.length === 0 ? (
+                  <Text style={{ color: colors.textMuted, fontSize: 12.5 }}>
+                    {lang === 'bn' ? 'এখনো কোনো পেমেন্ট রিসিট নেই।' : 'No payment receipts recorded yet.'}
+                  </Text>
+                ) : (
+                  payments.map((p) => (
+                    <TouchableOpacity
+                      key={p.id}
+                      onPress={() => {
+                        setMemoPayment(p);
+                        setMemoVisible(true);
+                      }}
+                      style={[styles.receiptItem, { backgroundColor: colors.card, borderColor: colors.border }]}
+                    >
+                      <View>
+                        <Text style={{ fontWeight: '800', color: colors.crimson, fontSize: 13 }}>{p.receipt_number}</Text>
+                        <Text style={{ color: colors.textMuted, fontSize: 11 }}>
+                          {formatDualDateFromYMD(p.payment_date, lang)} • {p.method}
+                        </Text>
+                      </View>
+                      <View style={{ alignItems: 'flex-end' }}>
+                        <Text style={{ fontWeight: '800', color: colors.primary, fontSize: 14 }}>
+                          {formatCurrency(p.amount, lang)}
+                        </Text>
+                        <Text style={{ color: colors.gold, fontSize: 11, fontWeight: '700' }}>
+                          {lang === 'bn' ? 'চুক্তিপত্র দেখুন →' : 'View Memo →'}
+                        </Text>
+                      </View>
+                    </TouchableOpacity>
+                  ))
+                )}
               </>
             )}
           </ScrollView>
@@ -287,6 +489,15 @@ const styles = StyleSheet.create({
   hallName: { fontSize: 12, fontWeight: '800', textTransform: 'uppercase' },
   custName: { fontSize: 18, fontWeight: '800' },
   subText: { fontSize: 13, fontWeight: '500', marginTop: 2 },
+  actionStatusBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingVertical: 12,
+    borderRadius: 12,
+  },
   moneyRow: { flexDirection: 'row', gap: 8 },
   moneyBox: { flex: 1, padding: 10, borderRadius: 14, borderWidth: 1, alignItems: 'center' },
   moneyLbl: { fontSize: 11, fontWeight: '700' },
@@ -295,7 +506,7 @@ const styles = StyleSheet.create({
   input: { borderWidth: 1, borderRadius: 12, paddingHorizontal: 12, paddingVertical: 10, fontSize: 15, fontWeight: '700', marginTop: 6 },
   methodRow: { flexDirection: 'row', gap: 6, marginTop: 8 },
   methodChip: { flex: 1, alignItems: 'center', paddingVertical: 8, borderRadius: 10, borderWidth: 1 },
-  payBtn: { marginTop: 10, paddingVertical: 13, borderRadius: 12, alignItems: 'center' },
+  payBtn: { marginTop: 10, paddingVertical: 13, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
   payBtnText: { color: '#fff', fontWeight: '800', fontSize: 14 },
   receiptItem: {
     flexDirection: 'row',

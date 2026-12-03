@@ -32,7 +32,7 @@ import * as WebBrowser from 'expo-web-browser';
 import { useVideoPlayer, VideoView } from 'expo-video';
 import { GoogleSignin } from '@react-native-google-signin/google-signin';
 import { GoogleAuthProvider, signInWithCredential } from 'firebase/auth';
-import { doc, getDoc } from 'firebase/firestore';
+import { doc, getDoc } from 'firebase/firestore/lite';
 import NetInfo from '@react-native-community/netinfo';
 import { Ionicons } from '@expo/vector-icons';
 import { firebaseAuth, firestore, GOOGLE_WEB_CLIENT_ID } from './src/firebase';
@@ -469,6 +469,15 @@ function MainApp({ onCheckUpdates }: { onCheckUpdates: () => void }) {
   const [expCategory, setExpCategory] = useState<'ELECTRICITY' | 'SALARY' | 'REPAIR' | 'CLEANING' | 'DECORATION_MATERIAL' | 'FOOD' | 'OTHER'>('ELECTRICITY');
   const [expAmount, setExpAmount] = useState('');
   const [expNote, setExpNote] = useState('');
+  const [savingExpense, setSavingExpense] = useState(false);
+  const savingExpenseRef = useRef(false);
+  const [savingCustomer, setSavingCustomer] = useState(false);
+  const savingCustomerRef = useRef(false);
+  const [savingRoom, setSavingRoom] = useState(false);
+  const savingRoomRef = useRef(false);
+  const [savingBranding, setSavingBranding] = useState(false);
+  const savingBrandingRef = useRef(false);
+  const [loadingPeriod, setLoadingPeriod] = useState(false);
 
   // Calendar Month/Year Swipe State
   const [calMonthYM, setCalMonthYM] = useState<string>(new Date().toISOString().slice(0, 7));
@@ -744,7 +753,7 @@ function MainApp({ onCheckUpdates }: { onCheckUpdates: () => void }) {
     })();
   }, [loadSession, splashScale, splashOpacity, splashPulse]);
 
-  const loadRoomData = useCallback(async () => {
+  const loadRoomData = useCallback(async (forceRefresh = false) => {
     if (!activeRoom || !firebaseReady) return;
     setServerError(null);
     setRefreshing(true);
@@ -756,9 +765,10 @@ function MainApp({ onCheckUpdates }: { onCheckUpdates: () => void }) {
       const lastDay = String(new Date(Date.UTC(yNum, mNum, 0)).getUTCDate()).padStart(2, '0');
       const monthFrom = `${ym}-01`;
       const monthTo = `${ym}-${lastDay}`;
+      const rf = forceRefresh ? '?refresh=1' : '';
 
       const [dashRes, bRes, hRes, cRes, repRes, expRes, payRes, allRepRes] = await Promise.all([
-        apiFetch<{ dashboard: any }>(`/api/rooms/${activeRoom.id}/dashboard`),
+        apiFetch<{ dashboard: any }>(`/api/rooms/${activeRoom.id}/dashboard${rf}`),
         apiFetch<{ bookings: any[] }>(`/api/rooms/${activeRoom.id}/bookings?limit=500`),
         apiFetch<{ halls: any[] }>(`/api/rooms/${activeRoom.id}/halls`),
         apiFetch<{ customers: any[] }>(`/api/rooms/${activeRoom.id}/customers?limit=300`),
@@ -867,6 +877,7 @@ function MainApp({ onCheckUpdates }: { onCheckUpdates: () => void }) {
     const df = /^\d{4}-\d{2}-\d{2}$/.test(customFrom) ? customFrom : `${ym}-01`;
     const dt = /^\d{4}-\d{2}-\d{2}$/.test(customTo) ? customTo : `${ym}-${String(lastDay).padStart(2, '0')}`;
 
+    setLoadingPeriod(true);
     try {
       const [repRes, expRes, payRes, bRes] = await Promise.all([
         apiFetch<{ report: any }>(`/api/rooms/${activeRoom.id}/reports?dateFrom=${df}&dateTo=${dt}`),
@@ -879,7 +890,11 @@ function MainApp({ onCheckUpdates }: { onCheckUpdates: () => void }) {
       setPeriodPayments(payRes.payments || []);
       setPeriodPaymentsTotal(payRes.netTotalAmount ?? 0);
       setPeriodBookings((bRes.bookings || []).filter((b) => b.status !== 'CANCELLED'));
-    } catch { }
+    } catch {
+      // Ignore transient errors
+    } finally {
+      setLoadingPeriod(false);
+    }
   }, [activeRoom?.id, activeRole, firebaseReady, customFrom, customTo, dashboard?.todayYMD]);
 
   useEffect(() => {
@@ -895,12 +910,10 @@ function MainApp({ onCheckUpdates }: { onCheckUpdates: () => void }) {
   }, [activeRoom?.id, calMonthYM, bookings]);
 
   const shiftCalMonth = useCallback((deltaMonths: number) => {
-    const minYM = getTodayDhakaYMD().slice(0, 7);
     setCalMonthYM((prev) => {
       const [y, m] = prev.split('-').map(Number);
       const dt = new Date(Date.UTC(y, m - 1 + deltaMonths, 1));
-      const nextYM = `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, '0')}`;
-      return nextYM < minYM ? minYM : nextYM;
+      return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, '0')}`;
     });
   }, []);
 
@@ -937,11 +950,14 @@ function MainApp({ onCheckUpdates }: { onCheckUpdates: () => void }) {
   };
 
   const handleAddExpense = async () => {
+    if (savingExpenseRef.current || savingExpense) return;
     const amt = parseFloat(expAmount);
     if (!activeRoom || !amt || amt <= 0) {
       Alert.alert(lang === 'bn' ? 'সঠিক পরিমাণ দিন' : 'Enter valid amount');
       return;
     }
+    savingExpenseRef.current = true;
+    setSavingExpense(true);
     try {
       await apiFetch(`/api/rooms/${activeRoom.id}/expenses`, {
         method: 'POST',
@@ -949,23 +965,25 @@ function MainApp({ onCheckUpdates }: { onCheckUpdates: () => void }) {
           category: expCategory,
           amount: amt,
           note: expNote.trim() || null,
-          expense_date: dashboard?.todayYMD || new Date().toISOString().slice(0, 10),
+          expense_date: dashboard?.todayYMD || getTodayDhakaYMD(),
         }),
       });
       setExpAmount('');
       setExpNote('');
       setAddExpenseOpen(false);
-      await loadPeriodFinancials();
-      await loadRoomData();
       showToast(lang === 'bn' ? 'খরচ সংরক্ষণ করা হয়েছে!' : 'Expense saved!', 'info');
+      void Promise.all([loadRoomData(), loadPeriodFinancials()]);
     } catch (err: any) {
       Alert.alert('Error', err.message);
+    } finally {
+      setSavingExpense(false);
+      savingExpenseRef.current = false;
     }
   };
 
   const onRefresh = async () => {
     setRefreshing(true);
-    await loadRoomData();
+    await loadRoomData(true);
     setRefreshing(false);
   };
 
@@ -1250,7 +1268,9 @@ function MainApp({ onCheckUpdates }: { onCheckUpdates: () => void }) {
   };
 
   const handleCreateRoom = async () => {
-    if (!newRoomName.trim()) return;
+    if (savingRoomRef.current || savingRoom || !newRoomName.trim()) return;
+    savingRoomRef.current = true;
+    setSavingRoom(true);
     try {
       const res = await apiFetch<{ room: any }>('/api/rooms', {
         method: 'POST',
@@ -1264,11 +1284,16 @@ function MainApp({ onCheckUpdates }: { onCheckUpdates: () => void }) {
       await handleSwitchRoom(res.room.id);
     } catch (err: any) {
       Alert.alert('Error', err.message);
+    } finally {
+      setSavingRoom(false);
+      savingRoomRef.current = false;
     }
   };
 
   const handleJoinRoom = async () => {
-    if (!joinCodeInput.trim()) return;
+    if (savingRoomRef.current || savingRoom || !joinCodeInput.trim()) return;
+    savingRoomRef.current = true;
+    setSavingRoom(true);
     try {
       const res = await apiFetch<{ messageBn?: string; messageEn?: string }>('/api/rooms/join', {
         method: 'POST',
@@ -1279,14 +1304,20 @@ function MainApp({ onCheckUpdates }: { onCheckUpdates: () => void }) {
       await loadSession();
     } catch (err: any) {
       Alert.alert('Error', err.message);
+    } finally {
+      setSavingRoom(false);
+      savingRoomRef.current = false;
     }
   };
 
   const handleAddCustomer = async () => {
+    if (savingCustomerRef.current || savingCustomer) return;
     if (!activeRoom || !newCustName.trim() || !newCustPhone.trim()) {
       Alert.alert(lang === 'bn' ? 'নাম ও ফোন দিন' : 'Name & phone required');
       return;
     }
+    savingCustomerRef.current = true;
+    setSavingCustomer(true);
     try {
       await apiFetch(`/api/rooms/${activeRoom.id}/customers`, {
         method: 'POST',
@@ -1300,9 +1331,13 @@ function MainApp({ onCheckUpdates }: { onCheckUpdates: () => void }) {
       setNewCustPhone('');
       setNewCustAddress('');
       setAddCustOpen(false);
-      await loadRoomData();
+      showToast(lang === 'bn' ? 'গ্রাহক যুক্ত করা হয়েছে!' : 'Customer added!', 'info');
+      void loadRoomData();
     } catch (err: any) {
       Alert.alert('Error', err.message);
+    } finally {
+      setSavingCustomer(false);
+      savingCustomerRef.current = false;
     }
   };
 
@@ -1441,11 +1476,13 @@ function MainApp({ onCheckUpdates }: { onCheckUpdates: () => void }) {
   };
 
   const handleSaveClubSettings = async () => {
-    if (activeRole !== 'OWNER') return;
+    if (savingBrandingRef.current || savingBranding || activeRole !== 'OWNER') return;
     if (!activeRoom || !editClubName.trim() || !editClubAddress.trim() || !editClubPhone.trim()) {
       Alert.alert(lang === 'bn' ? 'তথ্য দিন' : 'Required', lang === 'bn' ? 'ক্লাবের নাম, ঠিকানা ও ফোন দিন।' : 'Club name, address & phone required.');
       return;
     }
+    savingBrandingRef.current = true;
+    setSavingBranding(true);
     try {
       const res = await apiFetch<{ room: any }>(`/api/rooms/${activeRoom.id}/settings`, {
         method: 'PATCH',
@@ -1464,6 +1501,9 @@ function MainApp({ onCheckUpdates }: { onCheckUpdates: () => void }) {
       showToast(lang === 'bn' ? 'ক্লাবের তথ্য ও লোগো আপডেট হয়েছে!' : 'Club branding updated!', 'info');
     } catch (err: any) {
       Alert.alert('Error', err.message);
+    } finally {
+      setSavingBranding(false);
+      savingBrandingRef.current = false;
     }
   };
 
@@ -2023,9 +2063,14 @@ function MainApp({ onCheckUpdates }: { onCheckUpdates: () => void }) {
                 />
                 <TouchableOpacity
                   onPress={handleJoinRoom}
-                  style={[styles.joinBtn, { backgroundColor: colors.gold }]}
+                  disabled={savingRoom}
+                  style={[styles.joinBtn, { backgroundColor: colors.gold, opacity: savingRoom ? 0.7 : 1 }]}
                 >
-                  <Text style={{ color: '#fff', fontWeight: '800' }}>{lang === 'bn' ? 'যোগ দিন' : 'Join'}</Text>
+                  {savingRoom ? (
+                    <ActivityIndicator size="small" color="#fff" />
+                  ) : (
+                    <Text style={{ color: '#fff', fontWeight: '800' }}>{lang === 'bn' ? 'যোগ দিন' : 'Join'}</Text>
+                  )}
                 </TouchableOpacity>
               </View>
             </View>
@@ -2056,11 +2101,15 @@ function MainApp({ onCheckUpdates }: { onCheckUpdates: () => void }) {
                   style={[styles.inputBox, { borderColor: colors.border, color: colors.text }]}
                 />
                 <View style={{ flexDirection: 'row', gap: 8, marginTop: 8 }}>
-                  <TouchableOpacity onPress={() => setCreateRoomOpen(false)} style={[styles.modalBtn, { backgroundColor: colors.cardAlt }]}>
+                  <TouchableOpacity onPress={() => setCreateRoomOpen(false)} disabled={savingRoom} style={[styles.modalBtn, { backgroundColor: colors.cardAlt }]}>
                     <Text style={{ color: colors.text, fontWeight: '700' }}>{lang === 'bn' ? 'বাতিল' : 'Cancel'}</Text>
                   </TouchableOpacity>
-                  <TouchableOpacity onPress={handleCreateRoom} style={[styles.modalBtn, { backgroundColor: colors.primary }]}>
-                    <Text style={{ color: '#fff', fontWeight: '800' }}>{lang === 'bn' ? 'তৈরি করুন' : 'Create'}</Text>
+                  <TouchableOpacity onPress={handleCreateRoom} disabled={savingRoom} style={[styles.modalBtn, { backgroundColor: colors.primary, opacity: savingRoom ? 0.7 : 1 }]}>
+                    {savingRoom ? (
+                      <ActivityIndicator size="small" color="#fff" />
+                    ) : (
+                      <Text style={{ color: '#fff', fontWeight: '800' }}>{lang === 'bn' ? 'তৈরি করুন' : 'Create'}</Text>
+                    )}
                   </TouchableOpacity>
                 </View>
               </View>
@@ -2233,6 +2282,13 @@ function MainApp({ onCheckUpdates }: { onCheckUpdates: () => void }) {
               dashboard?.summaryCards?.totalDueAmount ??
                 periodReport?.due ??
                 periodReport?.totalDue ??
+                0
+            );
+            const expenseVal = Number(
+              periodReport?.expenses ??
+                periodReport?.totalExpenses ??
+                report?.expenses ??
+                report?.totalExpenses ??
                 0
             );
             const collectPct = revenueVal > 0 ? Math.min(100, Math.round((collectedVal / revenueVal) * 100)) : 0;
@@ -2457,6 +2513,7 @@ function MainApp({ onCheckUpdates }: { onCheckUpdates: () => void }) {
                       <Text style={{ fontSize: 15, fontWeight: '800', color: colors.text }}>
                         {lang === 'bn' ? 'আর্থিক সারসংক্ষেপ' : 'Financial Summary'}
                       </Text>
+                      {loadingPeriod && <ActivityIndicator size="small" color="#0A7B3E" />}
                     </View>
                     <TouchableOpacity
                       onPress={() => {
@@ -2530,7 +2587,7 @@ function MainApp({ onCheckUpdates }: { onCheckUpdates: () => void }) {
                     </View>
                   </View>
 
-                  {/* Income / Revenue / Dues Rows */}
+                  {/* Income / Revenue / Expenses / Dues Rows */}
                   <View style={{ gap: 10, paddingTop: 4 }}>
                     <TouchableOpacity onPress={() => setIncomeModalOpen(true)} style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
                       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
@@ -2556,6 +2613,18 @@ function MainApp({ onCheckUpdates }: { onCheckUpdates: () => void }) {
                       </Text>
                     </TouchableOpacity>
 
+                    <TouchableOpacity onPress={() => setCostModalOpen(true)} style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                        <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: '#D97706' }} />
+                        <Text style={{ fontSize: 13, fontWeight: '700', color: colors.text }}>
+                          {lang === 'bn' ? 'মোট খরচ (Cost)' : 'Total Cost'}
+                        </Text>
+                      </View>
+                      <Text style={{ fontSize: 15, fontWeight: '800', color: '#D97706' }}>
+                        {formatCurrency(expenseVal, lang)}
+                      </Text>
+                    </TouchableOpacity>
+
                     <TouchableOpacity onPress={() => setDuesModalOpen(true)} style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
                       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
                         <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: '#DC2626' }} />
@@ -2576,6 +2645,14 @@ function MainApp({ onCheckUpdates }: { onCheckUpdates: () => void }) {
           })()}
 
           {/* TAB 2: SWIPEABLE CALENDAR */}
+          {activeTab === 'calendar' && !dashboard && refreshing && (
+            <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border, padding: 28, alignItems: 'center', gap: 10 }]}>
+              <ActivityIndicator size="large" color="#0A7B3E" />
+              <Text style={{ fontSize: 13.5, fontWeight: '700', color: colors.textMuted }}>
+                {lang === 'bn' ? 'ক্যালেন্ডার ডাটা লোড হচ্ছে...' : 'Loading calendar data...'}
+              </Text>
+            </View>
+          )}
           {activeTab === 'calendar' && dashboard && (
             <View style={{ gap: 12 }}>
               <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
@@ -2598,8 +2675,7 @@ function MainApp({ onCheckUpdates }: { onCheckUpdates: () => void }) {
               <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 10, paddingHorizontal: 12 }]}>
                 <TouchableOpacity
                   onPress={() => shiftCalMonth(-1)}
-                  disabled={calMonthYM <= getTodayDhakaYMD().slice(0, 7)}
-                  style={{ width: 34, height: 34, borderRadius: 10, backgroundColor: colors.bg, alignItems: 'center', justifyContent: 'center', opacity: calMonthYM <= getTodayDhakaYMD().slice(0, 7) ? 0.3 : 1 }}
+                  style={{ width: 34, height: 34, borderRadius: 10, backgroundColor: colors.bg, alignItems: 'center', justifyContent: 'center' }}
                 >
                   <Ionicons name="chevron-back" size={18} color={colors.text} />
                 </TouchableOpacity>
@@ -2641,18 +2717,28 @@ function MainApp({ onCheckUpdates }: { onCheckUpdates: () => void }) {
                   selectedCalDay,
                   (ymd) => {
                     setSelectedCalDay(ymd);
-                    const dayBookings = calBookings.filter((b: any) => b.event_date === ymd);
-                    if (dayBookings.length > 0) {
+                    const activeDayBookings = calBookings.filter(
+                      (b: any) => b.event_date === ymd && b.status !== 'CANCELLED' && b.status !== 'NO_SHOW'
+                    );
+                    const isPastYmd = ymd < getTodayDhakaYMD();
+                    if (activeDayBookings.length > 0) {
                       const dayNum = toBanglaDigits(Number(ymd.split('-')[2]));
-                      const slotsBn = dayBookings
+                      const slotsBn = activeDayBookings
                         .map((b: any) => (b.slot === 'DAY' ? 'দিন (Day)' : b.slot === 'NIGHT' ? 'রাত (Night)' : 'দিন ও রাত (Full)'))
                         .join(', ');
-                      const slotsEn = dayBookings.map((b: any) => b.slot).join(', ');
+                      const slotsEn = activeDayBookings.map((b: any) => b.slot).join(', ');
                       showToast(
                         lang === 'bn'
-                          ? `${dayNum} তারিখে ${slotsBn} স্লট বুক করা আছে!`
-                          : `${slotsEn} slot booked on ${ymd}!`,
-                        'error'
+                          ? `${dayNum} তারিখে ${slotsBn} বুকিং আছে — বিস্তারিত দেখতে নিচে ট্যাপ করুন`
+                          : `${slotsEn} booked on ${ymd} — tap below to view details`,
+                        'info'
+                      );
+                    } else if (isPastYmd) {
+                      showToast(
+                        lang === 'bn'
+                          ? 'এই অতীত তারিখে কোনো সক্রিয় বুকিং ছিল না।'
+                          : 'No active bookings were recorded on this past date.',
+                        'info'
                       );
                     } else {
                       showToast(
@@ -2668,8 +2754,12 @@ function MainApp({ onCheckUpdates }: { onCheckUpdates: () => void }) {
               </View>
 
               {selectedCalDay && (() => {
-                const dayBookings = calBookings.filter(
-                  (b: any) => b.event_date === selectedCalDay
+                const allDayBookings = calBookings.filter((b: any) => b.event_date === selectedCalDay);
+                const dayBookings = allDayBookings.filter(
+                  (b: any) => b.status !== 'CANCELLED' && b.status !== 'NO_SHOW'
+                );
+                const cancelledDayBookings = allDayBookings.filter(
+                  (b: any) => b.status === 'CANCELLED'
                 );
                 const dayBooking = dayBookings.find((b: any) => b.slot === 'DAY' || b.slot === 'FULL');
                 const nightBooking = dayBookings.find((b: any) => b.slot === 'NIGHT' || b.slot === 'FULL');
@@ -2706,19 +2796,12 @@ function MainApp({ onCheckUpdates }: { onCheckUpdates: () => void }) {
                         return (
                           <TouchableOpacity
                             key={opt.key}
-                            disabled={isPastDay && !isBooked}
                             onPress={() => {
                               if (isBooked) {
-                                showToast(
-                                  lang === 'bn'
-                                    ? `${opt.bn} স্লট ইতিমধ্যে বুক করা আছে (${opt.bookedBy.customer_name})`
-                                    : `${opt.en} is already booked (${opt.bookedBy.customer_name})`,
-                                  'error'
-                                );
                                 setDetailBookingId(opt.bookedBy.id);
                               } else if (isPastDay) {
                                 showToast(
-                                  lang === 'bn' ? 'অতীত তারিখে বুকিং করা যাবে না।' : 'Cannot book on a past date.',
+                                  lang === 'bn' ? 'অতীত তারিখে নতুন বুকিং করা যাবে না।' : 'Cannot create a new booking on a past date.',
                                   'error'
                                 );
                               } else if (canCreate) {
@@ -2732,7 +2815,7 @@ function MainApp({ onCheckUpdates }: { onCheckUpdates: () => void }) {
                               gap: 10,
                               padding: 12,
                               borderRadius: 14,
-                              opacity: isPastDay && !isBooked ? 0.45 : 1,
+                              opacity: isPastDay && !isBooked ? 0.55 : 1,
                               backgroundColor: isBooked ? colors.crimsonSoft : colors.bg,
                               borderWidth: 1,
                               borderColor: isBooked ? colors.crimson + '44' : colors.border,
@@ -2747,10 +2830,14 @@ function MainApp({ onCheckUpdates }: { onCheckUpdates: () => void }) {
                               </Text>
                               <Text style={{ fontSize: 11, fontWeight: '600', color: isBooked ? colors.crimson : colors.textMuted, marginTop: 2 }} numberOfLines={1}>
                                 {isBooked
-                                  ? `${lang === 'bn' ? 'বুক করা আছে:' : 'Booked:'} ${opt.bookedBy.customer_name}`
-                                  : lang === 'bn'
-                                    ? opt.timeBn
-                                    : opt.timeEn}
+                                  ? `${opt.bookedBy.customer_name} • ${lang === 'bn' ? 'বিস্তারিত দেখতে ট্যাপ করুন' : 'Tap to view details'}`
+                                  : isPastDay
+                                    ? lang === 'bn'
+                                      ? 'অতীত তারিখ (খালি ছিল)'
+                                      : 'Past date (was free)'
+                                    : lang === 'bn'
+                                      ? opt.timeBn
+                                      : opt.timeEn}
                               </Text>
                             </View>
                             <View
@@ -2758,16 +2845,43 @@ function MainApp({ onCheckUpdates }: { onCheckUpdates: () => void }) {
                                 paddingHorizontal: 10,
                                 paddingVertical: 5,
                                 borderRadius: 10,
-                                backgroundColor: isBooked ? '#FEE2E2' : '#DCFCE7',
+                                backgroundColor: isBooked ? '#FEE2E2' : isPastDay ? colors.cardAlt : '#DCFCE7',
                               }}
                             >
-                              <Text style={{ color: isBooked ? '#DC2626' : '#0A7B3E', fontSize: 11, fontWeight: '800' }}>
-                                {isBooked ? (lang === 'bn' ? 'বুকড' : 'Booked') : lang === 'bn' ? 'খালি' : 'Free'}
+                              <Text style={{ color: isBooked ? '#DC2626' : isPastDay ? colors.textMuted : '#0A7B3E', fontSize: 11, fontWeight: '800' }}>
+                                {isBooked ? (lang === 'bn' ? 'বিস্তারিত →' : 'Details →') : isPastDay ? (lang === 'bn' ? 'অতীত' : 'Past') : lang === 'bn' ? 'খালি' : 'Free'}
                               </Text>
                             </View>
                           </TouchableOpacity>
                         );
                       })}
+
+                      {cancelledDayBookings.map((cb: any) => (
+                        <TouchableOpacity
+                          key={cb.id}
+                          onPress={() => setDetailBookingId(cb.id)}
+                          style={{
+                            flexDirection: 'row',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            padding: 11,
+                            borderRadius: 12,
+                            backgroundColor: colors.bg,
+                            borderWidth: 1,
+                            borderColor: colors.border,
+                          }}
+                        >
+                          <View style={{ flex: 1 }}>
+                            <Text style={{ fontWeight: '800', fontSize: 12.5, color: colors.textMuted }}>
+                              {cb.customer_name} ({cb.slot})
+                            </Text>
+                            <Text style={{ fontSize: 11, color: '#DC2626', fontWeight: '700' }}>
+                              #{cb.booking_number} • {lang === 'bn' ? 'বাতিলকৃত বুকিং — বিস্তারিত দেখুন' : 'Cancelled booking — tap for details'}
+                            </Text>
+                          </View>
+                          <Ionicons name="chevron-forward" size={16} color={colors.textMuted} />
+                        </TouchableOpacity>
+                      ))}
                     </View>
                   </View>
                 );
@@ -2895,6 +3009,23 @@ function MainApp({ onCheckUpdates }: { onCheckUpdates: () => void }) {
                   </TouchableOpacity>
                 )}
               </View>
+
+              {refreshing && bookings.length === 0 && (
+                <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border, padding: 26, alignItems: 'center', gap: 10 }]}>
+                  <ActivityIndicator size="large" color="#0A7B3E" />
+                  <Text style={{ fontSize: 13.5, fontWeight: '700', color: colors.textMuted }}>
+                    {lang === 'bn' ? 'বুকিং তালিকা লোড হচ্ছে...' : 'Loading bookings...'}
+                  </Text>
+                </View>
+              )}
+
+              {!refreshing && filteredBookings.length === 0 && (
+                <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border, padding: 26, alignItems: 'center' }]}>
+                  <Text style={{ fontSize: 13.5, fontWeight: '700', color: colors.textMuted }}>
+                    {lang === 'bn' ? 'কোনো বুকিং পাওয়া যায়নি।' : 'No bookings found.'}
+                  </Text>
+                </View>
+              )}
 
               {filteredBookings.slice(0, bookingsVisibleCount).map((b) => {
                 const isConfirmed = b.status === 'CONFIRMED';
@@ -3034,6 +3165,23 @@ function MainApp({ onCheckUpdates }: { onCheckUpdates: () => void }) {
                     : `${filteredCustomers.length} total`}
                 </Text>
               </View>
+
+              {refreshing && customers.length === 0 && (
+                <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border, padding: 26, alignItems: 'center', gap: 10 }]}>
+                  <ActivityIndicator size="large" color="#0A7B3E" />
+                  <Text style={{ fontSize: 13.5, fontWeight: '700', color: colors.textMuted }}>
+                    {lang === 'bn' ? 'গ্রাহক তালিকা লোড হচ্ছে...' : 'Loading customers...'}
+                  </Text>
+                </View>
+              )}
+
+              {!refreshing && filteredCustomers.length === 0 && (
+                <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border, padding: 26, alignItems: 'center' }]}>
+                  <Text style={{ fontSize: 13.5, fontWeight: '700', color: colors.textMuted }}>
+                    {lang === 'bn' ? 'কোনো গ্রাহক পাওয়া যায়নি।' : 'No customers found.'}
+                  </Text>
+                </View>
+              )}
 
               {filteredCustomers.map((c, idx) => {
                 const avatarThemes = [
@@ -3316,11 +3464,18 @@ function MainApp({ onCheckUpdates }: { onCheckUpdates: () => void }) {
                 style={[styles.inputBox, { borderColor: colors.border, color: colors.text }]}
               />
               <View style={{ flexDirection: 'row', gap: 8, marginTop: 8 }}>
-                <TouchableOpacity onPress={() => setAddCustOpen(false)} style={[styles.modalBtn, { backgroundColor: colors.cardAlt }]}>
+                <TouchableOpacity onPress={() => setAddCustOpen(false)} disabled={savingCustomer} style={[styles.modalBtn, { backgroundColor: colors.cardAlt }]}>
                   <Text style={{ color: colors.text, fontWeight: '700' }}>{lang === 'bn' ? 'বাতিল' : 'Cancel'}</Text>
                 </TouchableOpacity>
-                <TouchableOpacity onPress={handleAddCustomer} style={[styles.modalBtn, { backgroundColor: colors.primary }]}>
-                  <Text style={{ color: '#fff', fontWeight: '800' }}>{lang === 'bn' ? 'সংরক্ষণ' : 'Save'}</Text>
+                <TouchableOpacity onPress={handleAddCustomer} disabled={savingCustomer} style={[styles.modalBtn, { backgroundColor: colors.primary, opacity: savingCustomer ? 0.7 : 1 }]}>
+                  {savingCustomer ? (
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                      <ActivityIndicator size="small" color="#fff" />
+                      <Text style={{ color: '#fff', fontWeight: '800' }}>{lang === 'bn' ? 'সেভ হচ্ছে...' : 'Saving...'}</Text>
+                    </View>
+                  ) : (
+                    <Text style={{ color: '#fff', fontWeight: '800' }}>{lang === 'bn' ? 'সংরক্ষণ' : 'Save'}</Text>
+                  )}
                 </TouchableOpacity>
               </View>
             </View>
@@ -3469,11 +3624,18 @@ function MainApp({ onCheckUpdates }: { onCheckUpdates: () => void }) {
                 style={[styles.inputBox, { borderColor: colors.border, color: colors.text }]}
               />
               <View style={{ flexDirection: 'row', gap: 8, marginTop: 8 }}>
-                <TouchableOpacity onPress={() => setAddExpenseOpen(false)} style={[styles.modalBtn, { backgroundColor: colors.cardAlt }]}>
+                <TouchableOpacity onPress={() => setAddExpenseOpen(false)} disabled={savingExpense} style={[styles.modalBtn, { backgroundColor: colors.cardAlt }]}>
                   <Text style={{ color: colors.text, fontWeight: '700' }}>{lang === 'bn' ? 'বাতিল' : 'Cancel'}</Text>
                 </TouchableOpacity>
-                <TouchableOpacity onPress={handleAddExpense} style={[styles.modalBtn, { backgroundColor: colors.primary }]}>
-                  <Text style={{ color: '#fff', fontWeight: '800' }}>{lang === 'bn' ? 'সংরক্ষণ' : 'Save'}</Text>
+                <TouchableOpacity onPress={handleAddExpense} disabled={savingExpense} style={[styles.modalBtn, { backgroundColor: colors.primary, opacity: savingExpense ? 0.7 : 1 }]}>
+                  {savingExpense ? (
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                      <ActivityIndicator size="small" color="#fff" />
+                      <Text style={{ color: '#fff', fontWeight: '800' }}>{lang === 'bn' ? 'সেভ হচ্ছে...' : 'Saving...'}</Text>
+                    </View>
+                  ) : (
+                    <Text style={{ color: '#fff', fontWeight: '800' }}>{lang === 'bn' ? 'সংরক্ষণ' : 'Save'}</Text>
+                  )}
                 </TouchableOpacity>
               </View>
             </View>
@@ -4057,7 +4219,14 @@ function MainApp({ onCheckUpdates }: { onCheckUpdates: () => void }) {
             </View>
 
             <ScrollView contentContainerStyle={{ paddingHorizontal: 14, paddingBottom: 30, gap: 8 }}>
-              {periodExpenses.length === 0 ? (
+              {loadingPeriod && periodExpenses.length === 0 ? (
+                <View style={{ alignItems: 'center', marginTop: 28, gap: 8 }}>
+                  <ActivityIndicator size="large" color={colors.primary} />
+                  <Text style={{ color: colors.textMuted, fontWeight: '700', fontSize: 13 }}>
+                    {lang === 'bn' ? 'খরচের ডাটা লোড হচ্ছে...' : 'Loading expenses...'}
+                  </Text>
+                </View>
+              ) : periodExpenses.length === 0 ? (
                 <Text style={{ textAlign: 'center', color: colors.textMuted, marginTop: 24 }}>
                   {lang === 'bn' ? 'এই সময়ে কোনো খরচ রেকর্ড নেই।' : 'No expenses recorded for this period.'}
                 </Text>
@@ -4179,7 +4348,14 @@ function MainApp({ onCheckUpdates }: { onCheckUpdates: () => void }) {
             </View>
 
             <ScrollView contentContainerStyle={{ paddingHorizontal: 14, paddingBottom: 30, gap: 10 }}>
-              {periodPayments.length === 0 ? (
+              {loadingPeriod && periodPayments.length === 0 ? (
+                <View style={{ alignItems: 'center', marginTop: 28, gap: 8 }}>
+                  <ActivityIndicator size="large" color={colors.primary} />
+                  <Text style={{ color: colors.textMuted, fontWeight: '700', fontSize: 13 }}>
+                    {lang === 'bn' ? 'আয়ের ডাটা লোড হচ্ছে...' : 'Loading income records...'}
+                  </Text>
+                </View>
+              ) : periodPayments.length === 0 ? (
                 <Text style={{ textAlign: 'center', color: colors.textMuted, marginTop: 24 }}>
                   {lang === 'bn' ? 'এই সময়ে কোনো পেমেন্ট পাওয়া যায়নি।' : 'No payments received in this period.'}
                 </Text>
@@ -4337,7 +4513,14 @@ function MainApp({ onCheckUpdates }: { onCheckUpdates: () => void }) {
             </View>
 
             <ScrollView contentContainerStyle={{ paddingHorizontal: 14, paddingBottom: 30, gap: 10 }}>
-              {periodBookings.length === 0 ? (
+              {loadingPeriod && periodBookings.length === 0 ? (
+                <View style={{ alignItems: 'center', marginTop: 28, gap: 8 }}>
+                  <ActivityIndicator size="large" color={colors.primary} />
+                  <Text style={{ color: colors.textMuted, fontWeight: '700', fontSize: 13 }}>
+                    {lang === 'bn' ? 'রাজস্বের ডাটা লোড হচ্ছে...' : 'Loading revenue records...'}
+                  </Text>
+                </View>
+              ) : periodBookings.length === 0 ? (
                 <Text style={{ textAlign: 'center', color: colors.textMuted, marginTop: 24 }}>
                   {lang === 'bn' ? 'এই সময়ে কোনো রাজস্ব বুকিং নেই।' : 'No revenue bookings in this period.'}
                 </Text>
@@ -4768,11 +4951,18 @@ function MainApp({ onCheckUpdates }: { onCheckUpdates: () => void }) {
                   ))}
                 </View>
                 <View style={{ flexDirection: 'row', gap: 8, marginTop: 10 }}>
-                  <TouchableOpacity onPress={() => setClubSettingsOpen(false)} style={[styles.modalBtn, { backgroundColor: colors.cardAlt }]}>
+                  <TouchableOpacity onPress={() => setClubSettingsOpen(false)} disabled={savingBranding} style={[styles.modalBtn, { backgroundColor: colors.cardAlt }]}>
                     <Text style={{ color: colors.text, fontWeight: '700' }}>{lang === 'bn' ? 'বাতিল' : 'Cancel'}</Text>
                   </TouchableOpacity>
-                  <TouchableOpacity onPress={handleSaveClubSettings} style={[styles.modalBtn, { backgroundColor: colors.primary }]}>
-                    <Text style={{ color: '#fff', fontWeight: '800' }}>{lang === 'bn' ? 'সংরক্ষণ করুন' : 'Save Changes'}</Text>
+                  <TouchableOpacity onPress={handleSaveClubSettings} disabled={savingBranding} style={[styles.modalBtn, { backgroundColor: colors.primary, opacity: savingBranding ? 0.7 : 1 }]}>
+                    {savingBranding ? (
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                        <ActivityIndicator size="small" color="#fff" />
+                        <Text style={{ color: '#fff', fontWeight: '800' }}>{lang === 'bn' ? 'সেভ হচ্ছে...' : 'Saving...'}</Text>
+                      </View>
+                    ) : (
+                      <Text style={{ color: '#fff', fontWeight: '800' }}>{lang === 'bn' ? 'সংরক্ষণ করুন' : 'Save Changes'}</Text>
+                    )}
                   </TouchableOpacity>
                 </View>
               </View>
@@ -4926,7 +5116,6 @@ function renderMiniCalendar(
               return (
                 <TouchableOpacity
                   key={ymd}
-                  disabled={isPast}
                   onPress={() => onSelect(ymd)}
                   style={{
                     flex: 1,
@@ -4935,7 +5124,7 @@ function renderMiniCalendar(
                     overflow: 'hidden',
                     alignItems: 'center',
                     justifyContent: 'center',
-                    opacity: isPast ? 0.3 : 1,
+                    opacity: isPast ? (isFullBooked || isHalfBooked ? 0.85 : 0.55) : 1,
                     backgroundColor: 'transparent',
                     borderWidth: isSel ? 2 : 1,
                     borderColor: isSel ? '#06203B' : colors.border,

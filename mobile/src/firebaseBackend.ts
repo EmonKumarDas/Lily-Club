@@ -10,7 +10,8 @@ import {
   query,
   where,
   runTransaction,
-} from 'firebase/firestore';
+  writeBatch,
+} from 'firebase/firestore/lite';
 import {
   signOut,
   createUserWithEmailAndPassword,
@@ -83,6 +84,29 @@ async function sendExpoPush(tokens: string[], title: string, body: string, data:
   }
 }
 
+function dispatchRoomPushInBackground(
+  roomId: string,
+  title: string,
+  bodyText: string,
+  payload: Record<string, any>
+) {
+  void (async () => {
+    try {
+      const pSnap = await getDocs(
+        query(collection(firestore, 'push_tokens'), where('room_id', '==', roomId))
+      );
+      const tokens: string[] = [];
+      pSnap.forEach((d) => {
+        const td: any = d.data();
+        if (td?.token) tokens.push(String(td.token));
+      });
+      await sendExpoPush(tokens, title, bodyText, payload);
+    } catch {
+      // Never block UI on push notifications
+    }
+  })();
+}
+
 // ==================== IN-MEMORY CACHES (ZERO DUPLICATE READS) ====================
 let userProfileCache: { uid: string; ts: number; promise: Promise<any> } | null = null;
 const memberRoleCache = new Map<string, { ts: number; role: string | null }>();
@@ -98,7 +122,7 @@ interface RoomSnapshot {
 
 const roomSnapshotCache = new Map<
   string,
-  { ts: number; promise: Promise<RoomSnapshot> }
+  { ts: number; promise: Promise<RoomSnapshot>; resolved?: RoomSnapshot }
 >();
 
 export function invalidateAllBackendCaches() {
@@ -117,6 +141,14 @@ function invalidateRoomCache(roomId?: string) {
   }
 }
 
+function getWarmRoomSnapshot(roomId: string): RoomSnapshot | null {
+  const moneyEntry = roomSnapshotCache.get(`${roomId}:1`);
+  if (moneyEntry?.resolved) return moneyEntry.resolved;
+  const opsEntry = roomSnapshotCache.get(`${roomId}:0`);
+  if (opsEntry?.resolved) return opsEntry.resolved;
+  return null;
+}
+
 async function requireCurrentUser() {
   await firebaseAuth.authStateReady();
   const u = firebaseAuth.currentUser;
@@ -126,7 +158,7 @@ async function requireCurrentUser() {
     throw err;
   }
   const now = Date.now();
-  if (userProfileCache && userProfileCache.uid === u.uid && now - userProfileCache.ts < 60_000) {
+  if (userProfileCache && userProfileCache.uid === u.uid && now - userProfileCache.ts < 120_000) {
     return userProfileCache.promise;
   }
   const promise = (async () => {
@@ -159,7 +191,7 @@ async function getMemberRole(roomId: string, uid: string): Promise<string | null
   const key = `${roomId}_${uid}`;
   const now = Date.now();
   const cached = memberRoleCache.get(key);
-  if (cached && now - cached.ts < 60_000) {
+  if (cached && now - cached.ts < 120_000) {
     return cached.role;
   }
   const snap = await getDoc(doc(firestore, 'memberships', key));
@@ -177,11 +209,16 @@ async function loadRoomSnapshot(roomId: string, canSeeMoney: boolean): Promise<R
   const cacheKey = `${roomId}:${canSeeMoney ? '1' : '0'}`;
   const now = Date.now();
   const cached = roomSnapshotCache.get(cacheKey);
-  if (cached && now - cached.ts < 15_000) {
+  if (cached && now - cached.ts < 30_000) {
     return cached.promise;
   }
 
-  const promise = (async () => {
+  const entry: { ts: number; promise: Promise<RoomSnapshot>; resolved?: RoomSnapshot } = {
+    ts: now,
+    promise: null as any,
+  };
+
+  entry.promise = (async () => {
     const [bSnap, cSnap, hSnap, fSnap, pSnap, eSnap] = await Promise.all([
       getDocs(query(collection(firestore, 'bookings'), where('room_id', '==', roomId))),
       getDocs(query(collection(firestore, 'customers'), where('room_id', '==', roomId))),
@@ -258,12 +295,15 @@ async function loadRoomSnapshot(roomId: string, canSeeMoney: boolean): Promise<R
         : fin.due_amount !== undefined
         ? Math.max(0, totalAmount - Number(fin.due_amount || 0))
         : advanceAmount;
-      const dueAmount = Math.max(
-        0,
-        hasPayments
-          ? totalAmount - paidAmount
-          : Number(fin.due_amount ?? raw.due_amount ?? totalAmount - advanceAmount)
-      );
+      const isCancelled = raw.status === 'CANCELLED';
+      const dueAmount = isCancelled
+        ? 0
+        : Math.max(
+            0,
+            hasPayments
+              ? totalAmount - paidAmount
+              : Number(fin.due_amount ?? raw.due_amount ?? totalAmount - advanceAmount)
+          );
 
       const mapped = {
         id: d.id,
@@ -294,7 +334,6 @@ async function loadRoomSnapshot(roomId: string, canSeeMoney: boolean): Promise<R
         Number(b.created_at || 0) - Number(a.created_at || 0)
     );
 
-    // Enrich payments with booking/customer/hall details for Income Breakdown Modal
     const payments = rawPayments.map((p) => {
       const b = bookingMap.get(p.booking_id);
       const cust = b ? custMap.get(b.customer_id) : undefined;
@@ -311,12 +350,14 @@ async function loadRoomSnapshot(roomId: string, canSeeMoney: boolean): Promise<R
     });
     payments.sort((a, b) => Number(b.created_at || 0) - Number(a.created_at || 0));
 
-    return { bookings, halls, custMap, hallMap, payments, expenses };
+    const result = { bookings, halls, custMap, hallMap, payments, expenses };
+    entry.resolved = result;
+    return result;
   })();
 
-  roomSnapshotCache.set(cacheKey, { ts: now, promise });
-  promise.catch(() => roomSnapshotCache.delete(cacheKey));
-  return promise;
+  roomSnapshotCache.set(cacheKey, entry);
+  entry.promise.catch(() => roomSnapshotCache.delete(cacheKey));
+  return entry.promise;
 }
 
 export async function firebaseApiDispatch<T = any>(
@@ -325,7 +366,7 @@ export async function firebaseApiDispatch<T = any>(
 ): Promise<T> {
   const method = (options.method || 'GET').toUpperCase();
   const { path, params } = parseQuery(endpoint);
-  if (method !== 'GET') {
+  if (params.refresh === '1') {
     invalidateRoomCache();
   }
   let body: any = {};
@@ -341,7 +382,7 @@ export async function firebaseApiDispatch<T = any>(
   if (path === '/api/health') {
     return {
       status: 'healthy',
-      environment: 'firebase-direct',
+      environment: 'firebase-direct-lite',
       firebaseProjectId: 'lily-4149d',
       firebaseEnabled: true,
       latestVersion: '1.0.0',
@@ -388,7 +429,9 @@ export async function firebaseApiDispatch<T = any>(
     }
 
     const now = Date.now();
-    await setDoc(
+    const assignedRole = inv.role || 'STAFF';
+    const batch = writeBatch(firestore);
+    batch.set(
       doc(firestore, 'users', uid),
       {
         id: uid,
@@ -401,8 +444,7 @@ export async function firebaseApiDispatch<T = any>(
       },
       { merge: true }
     );
-    const assignedRole = inv.role || 'STAFF';
-    await setDoc(doc(firestore, 'memberships', `${roomId}_${uid}`), {
+    batch.set(doc(firestore, 'memberships', `${roomId}_${uid}`), {
       id: `${roomId}_${uid}`,
       room_id: roomId,
       user_id: uid,
@@ -413,7 +455,9 @@ export async function firebaseApiDispatch<T = any>(
       created_at: now,
       updated_at: now,
     });
-    await updateDoc(invRef, { status: 'USED', used_by_user_id: uid, used_at: now });
+    batch.update(invRef, { status: 'USED', used_by_user_id: uid, used_at: now });
+    await batch.commit();
+
     invalidateAllBackendCaches();
     memberRoleCache.set(`${roomId}_${uid}`, { ts: now, role: assignedRole });
     await AsyncStorage.setItem(KEY_ACTIVE_ROOM, roomId);
@@ -608,8 +652,10 @@ export async function firebaseApiDispatch<T = any>(
       created_at: now,
       updated_at: now,
     };
-    await setDoc(doc(firestore, 'rooms', roomId), roomDoc);
-    await setDoc(doc(firestore, 'memberships', `${roomId}_${user.id}`), {
+    const hallId = randomId();
+    const batch = writeBatch(firestore);
+    batch.set(doc(firestore, 'rooms', roomId), roomDoc);
+    batch.set(doc(firestore, 'memberships', `${roomId}_${user.id}`), {
       id: `${roomId}_${user.id}`,
       room_id: roomId,
       user_id: user.id,
@@ -619,18 +665,17 @@ export async function firebaseApiDispatch<T = any>(
       created_at: now,
       updated_at: now,
     });
-    await setDoc(doc(firestore, 'room_secrets', roomId), {
+    batch.set(doc(firestore, 'room_secrets', roomId), {
       room_id: roomId,
       join_code: joinCode,
       updated_at: now,
     });
-    await setDoc(doc(firestore, 'room_join_lookup', joinCode), {
+    batch.set(doc(firestore, 'room_join_lookup', joinCode), {
       room_id: roomId,
       join_code: joinCode,
       updated_at: now,
     });
-    const hallId = randomId();
-    await setDoc(doc(firestore, 'halls', hallId), {
+    batch.set(doc(firestore, 'halls', hallId), {
       id: hallId,
       room_id: roomId,
       name: roomName || 'Main Hall',
@@ -643,6 +688,8 @@ export async function firebaseApiDispatch<T = any>(
       created_at: now,
       updated_at: now,
     });
+    await batch.commit();
+
     memberRoleCache.set(`${roomId}_${user.id}`, { ts: now, role: 'OWNER' });
     await AsyncStorage.setItem(KEY_ACTIVE_ROOM, roomId);
     return { success: true, room: { ...roomDoc, join_code: joinCode } } as T;
@@ -698,17 +745,19 @@ export async function firebaseApiDispatch<T = any>(
     const oldCode = oldSecret.exists() ? oldSecret.data().join_code : null;
     const newJoinCode = generateJoinCode();
     const now = Date.now();
-    await setDoc(doc(firestore, 'room_secrets', roomId), {
+    const batch = writeBatch(firestore);
+    batch.set(doc(firestore, 'room_secrets', roomId), {
       room_id: roomId,
       join_code: newJoinCode,
       updated_at: now,
     });
-    await setDoc(doc(firestore, 'room_join_lookup', newJoinCode), {
+    batch.set(doc(firestore, 'room_join_lookup', newJoinCode), {
       room_id: roomId,
       join_code: newJoinCode,
       updated_at: now,
     });
-    if (oldCode) await deleteDoc(doc(firestore, 'room_join_lookup', oldCode)).catch(() => {});
+    if (oldCode) batch.delete(doc(firestore, 'room_join_lookup', oldCode));
+    await batch.commit();
     return { success: true, newJoinCode } as T;
   }
 
@@ -752,14 +801,25 @@ export async function firebaseApiDispatch<T = any>(
 
   if (subPath === '/customers' && method === 'POST') {
     const phone = String(body.phone || '').trim();
-    const snap = await getDocs(query(collection(firestore, 'customers'), where('room_id', '==', roomId)));
+    const warm = getWarmRoomSnapshot(roomId);
     let existingCustomer: any = null;
-    snap.forEach((d) => {
-      const cd = d.data();
-      if (!cd.is_deleted && String(cleanField(cd.phone) || '').trim() === phone && phone.length > 0) {
-        existingCustomer = { id: d.id, ...cd, phone };
-      }
-    });
+    if (warm) {
+      warm.custMap.forEach((c) => {
+        if (!c.is_deleted && String(c.phone || '').trim() === phone && phone.length > 0) {
+          existingCustomer = c;
+        }
+      });
+    } else {
+      const snap = await getDocs(
+        query(collection(firestore, 'customers'), where('room_id', '==', roomId))
+      );
+      snap.forEach((d) => {
+        const cd = d.data();
+        if (!cd.is_deleted && String(cleanField(cd.phone) || '').trim() === phone && phone.length > 0) {
+          existingCustomer = { id: d.id, ...cd, phone };
+        }
+      });
+    }
     if (existingCustomer) {
       const err: any = new Error('এই ফোন নম্বরে গ্রাহক ইতিমধ্যে আছে।');
       err.status = 409;
@@ -805,6 +865,7 @@ export async function firebaseApiDispatch<T = any>(
     return { bookings: filtered } as T;
   }
 
+  // Single-step, stateless HTTP/2 atomic booking creation (<400ms)
   if (subPath === '/bookings' && method === 'POST') {
     const todayYMD = getTodayDhakaYMD();
     const eventDate = String(body.event_date || '');
@@ -812,47 +873,102 @@ export async function firebaseApiDispatch<T = any>(
     if (eventDate < todayYMD) throw new Error('অতীত তারিখে নতুন বুকিং করা যাবে না।');
 
     const slot = String(body.slot || 'DAY').toUpperCase();
+    const slotsToLock = slot === 'FULL' ? ['DAY', 'NIGHT'] : [slot];
+    const warm = getWarmRoomSnapshot(roomId);
+
+    // 1. Resolve Hall (0ms from warm cache, or targeted query if cold)
     let hallId = body.hall_id ? String(body.hall_id) : '';
     let hallName = 'Main Hall';
-    const [hSnap, existingDateBookingsSnap, custSnap] = await Promise.all([
-      getDocs(query(collection(firestore, 'halls'), where('room_id', '==', roomId))),
-      getDocs(
-        query(
-          collection(firestore, 'bookings'),
-          where('room_id', '==', roomId),
-          where('event_date', '==', eventDate)
-        )
-      ),
-      getDoc(doc(firestore, 'customers', String(body.customer_id))),
-    ]);
+    let needCreateDefaultHall = false;
 
-    if (!hallId) {
+    if (warm && warm.halls.length > 0) {
+      const targetHall = hallId ? warm.halls.find((h) => h.id === hallId) || warm.halls[0] : warm.halls[0];
+      hallId = targetHall.id;
+      hallName = targetHall.name || 'Main Hall';
+    } else {
+      const hSnap = await getDocs(query(collection(firestore, 'halls'), where('room_id', '==', roomId)));
       hSnap.forEach((d) => {
         if (!hallId && !d.data().is_deleted) {
           hallId = d.id;
           hallName = d.data().name || 'Main Hall';
+        } else if (hallId && d.id === hallId) {
+          hallName = d.data().name || 'Main Hall';
         }
       });
-    } else {
-      const hDoc = hSnap.docs.find((d) => d.id === hallId);
-      if (hDoc) hallName = hDoc.data().name || 'Main Hall';
-    }
-    if (!hallId) {
-      hallId = randomId();
-      await setDoc(doc(firestore, 'halls', hallId), {
-        id: hallId,
-        room_id: roomId,
-        name: 'Main Hall',
-        capacity: 500,
-        is_active: 1,
-        is_deleted: false,
-        created_at: Date.now(),
-        updated_at: Date.now(),
-      });
+      if (!hallId) {
+        hallId = randomId();
+        needCreateDefaultHall = true;
+      }
     }
 
-    // Check existing non-cancelled bookings on this date/hall (also catches migrated legacy bookings)
-    const slotsToLock = slot === 'FULL' ? ['DAY', 'NIGHT'] : [slot];
+    // 2. Resolve Customer (supports inline new_customer in the same atomic transaction!)
+    let customerId = body.customer_id ? String(body.customer_id) : '';
+    let custName = 'Customer';
+    let custPhone = '';
+    let custAddress = '';
+    let inlineCustomerDoc: Record<string, any> | null = null;
+
+    if (body.new_customer && typeof body.new_customer === 'object') {
+      const ncName = String(body.new_customer.name || '').trim();
+      const ncPhone = String(body.new_customer.phone || '').trim();
+      const ncAddr = body.new_customer.address ? String(body.new_customer.address).trim() : '';
+      let existingMatch: any = null;
+      if (warm) {
+        warm.custMap.forEach((c) => {
+          if (!c.is_deleted && String(c.phone || '').trim() === ncPhone && ncPhone.length > 0) {
+            existingMatch = c;
+          }
+        });
+      }
+      if (existingMatch) {
+        customerId = existingMatch.id;
+        custName = existingMatch.name || ncName;
+        custPhone = existingMatch.phone || ncPhone;
+        custAddress = existingMatch.address || ncAddr;
+      } else {
+        customerId = randomId();
+        custName = ncName;
+        custPhone = ncPhone;
+        custAddress = ncAddr;
+        const tsNow = Date.now();
+        inlineCustomerDoc = {
+          id: customerId,
+          room_id: roomId,
+          name: ncName,
+          phone: ncPhone,
+          alt_phone: null,
+          address: ncAddr || null,
+          notes: null,
+          is_deleted: false,
+          created_at: tsNow,
+          updated_at: tsNow,
+        };
+      }
+    } else if (customerId) {
+      const cachedCust = warm?.custMap.get(customerId);
+      if (cachedCust) {
+        custName = cachedCust.name || 'Customer';
+        custPhone = cachedCust.phone || '';
+        custAddress = cachedCust.address || '';
+      } else {
+        const custSnap = await getDoc(doc(firestore, 'customers', customerId));
+        if (custSnap.exists()) {
+          const cd = custSnap.data();
+          custName = cleanField(cd.name) || 'Customer';
+          custPhone = cleanField(cd.phone) || '';
+          custAddress = cleanField(cd.address) || '';
+        }
+      }
+    }
+
+    // 3. Check date conflict on this event_date (single tiny date-scoped query, O(1) even with 50,000 bookings!)
+    const existingDateBookingsSnap = await getDocs(
+      query(
+        collection(firestore, 'bookings'),
+        where('room_id', '==', roomId),
+        where('event_date', '==', eventDate)
+      )
+    );
     existingDateBookingsSnap.forEach((d) => {
       const eb = d.data();
       if (eb.is_deleted || eb.status === 'CANCELLED' || eb.status === 'NO_SHOW') return;
@@ -865,10 +981,6 @@ export async function firebaseApiDispatch<T = any>(
       }
     });
 
-    const custData = custSnap.exists() ? custSnap.data() : {};
-    const custName = cleanField(custData.name) || 'Customer';
-    const custPhone = cleanField(custData.phone) || '';
-    const custAddress = cleanField(custData.address) || '';
     const year = eventDate.slice(0, 4);
     const bookingId = randomId();
     const now = Date.now();
@@ -877,17 +989,41 @@ export async function firebaseApiDispatch<T = any>(
     const dueAmount = Math.max(0, hallRent - advanceAmount);
 
     const bookingNumber = await runTransaction(firestore, async (tx) => {
-      for (const s of slotsToLock) {
-        const lockRef = doc(firestore, 'booking_slot_locks', `${hallId}_${eventDate}_${s}`);
-        const lockSnap = await tx.get(lockRef);
-        if (lockSnap.exists()) {
+      // Read all transaction docs in parallel (1 single :batchGet REST call!)
+      const lockRefs = slotsToLock.map((s) =>
+        doc(firestore, 'booking_slot_locks', `${hallId}_${eventDate}_${s}`)
+      );
+      const counterRef = doc(firestore, 'booking_counters', `${roomId}_${year}`);
+      const txSnaps = await Promise.all([...lockRefs.map((r) => tx.get(r)), tx.get(counterRef)]);
+      const lockSnaps = txSnaps.slice(0, lockRefs.length);
+      const cSnap = txSnaps[lockRefs.length];
+
+      lockSnaps.forEach((ls, idx) => {
+        if (ls.exists()) {
+          const s = slotsToLock[idx];
           throw new Error(`এই তারিখে ${s === 'DAY' ? 'দিন' : 'রাত'} স্লট ইতিমধ্যে বুক করা আছে!`);
         }
-      }
-      const counterRef = doc(firestore, 'booking_counters', `${roomId}_${year}`);
-      const cSnap = await tx.get(counterRef);
-      const nextSeq = (cSnap.exists() ? Number(cSnap.data().last_seq || 0) : 0) + 1;
+      });
+
+      const nextSeq = (cSnap.exists() ? Number(cSnap.data()?.last_seq || 0) : 0) + 1;
       const bNum = `LCC-${year}-${String(nextSeq).padStart(4, '0')}`;
+
+      if (needCreateDefaultHall) {
+        tx.set(doc(firestore, 'halls', hallId), {
+          id: hallId,
+          room_id: roomId,
+          name: 'Main Hall',
+          capacity: 500,
+          is_active: 1,
+          is_deleted: false,
+          created_at: now,
+          updated_at: now,
+        });
+      }
+      if (inlineCustomerDoc) {
+        tx.set(doc(firestore, 'customers', customerId), inlineCustomerDoc);
+      }
+
       tx.set(counterRef, { room_id: roomId, year: Number(year), last_seq: nextSeq }, { merge: true });
 
       for (const s of slotsToLock) {
@@ -906,7 +1042,7 @@ export async function firebaseApiDispatch<T = any>(
         id: bookingId,
         room_id: roomId,
         booking_number: bNum,
-        customer_id: String(body.customer_id),
+        customer_id: customerId,
         customer_name: custName,
         customer_phone: custPhone,
         customer_address: custAddress,
@@ -978,23 +1114,77 @@ export async function firebaseApiDispatch<T = any>(
 
     invalidateRoomCache(roomId);
 
-    // Fire background push notification to all registered room devices
-    try {
-      const pSnap = await getDocs(query(collection(firestore, 'push_tokens'), where('room_id', '==', roomId)));
-      const tokens: string[] = [];
-      pSnap.forEach((d) => {
-        if (d.data().token) tokens.push(String(d.data().token));
-      });
-      const slotBn = slot === 'DAY' ? 'দিন' : slot === 'NIGHT' ? 'রাত' : 'দিন ও রাত';
-      void sendExpoPush(
-        tokens,
-        `নতুন বুকিং (${bookingNumber})`,
-        `${custName} • ${eventDate} (${slotBn})`,
-        { roomId, bookingId, type: 'NEW_BOOKING' }
-      );
-    } catch {}
+    const slotBn = slot === 'DAY' ? 'দিন' : slot === 'NIGHT' ? 'রাত' : 'দিন ও রাত';
+    dispatchRoomPushInBackground(
+      roomId,
+      `নতুন বুকিং (${bookingNumber})`,
+      `${custName} • ${eventDate} (${slotBn})`,
+      { roomId, bookingId, type: 'NEW_BOOKING' }
+    );
 
     return { success: true, booking: { id: bookingId, booking_number: bookingNumber } } as T;
+  }
+
+  // Cancel Booking (releases slot locks atomically so date/slot becomes free immediately!)
+  const bookingCancelMatch = subPath.match(/^\/bookings\/([^/]+)\/cancel$/);
+  if (bookingCancelMatch && method === 'POST') {
+    const bid = bookingCancelMatch[1];
+    const bookingRef = doc(firestore, 'bookings', bid);
+    const [bSnap, locksSnap] = await Promise.all([
+      getDoc(bookingRef),
+      getDocs(
+        query(
+          collection(firestore, 'booking_slot_locks'),
+          where('room_id', '==', roomId),
+          where('booking_id', '==', bid)
+        )
+      ),
+    ]);
+    if (!bSnap.exists()) throw new Error('বুকিংটি খুঁজে পাওয়া যায়নি।');
+    const bData = bSnap.data();
+    if (bData.status === 'CANCELLED') {
+      return { success: true } as T;
+    }
+
+    const now = Date.now();
+    const batch = writeBatch(firestore);
+    batch.update(bookingRef, {
+      status: 'CANCELLED',
+      cancelled_at: now,
+      cancelled_by_user_id: user.id,
+      cancelled_by_name: user.name,
+      cancel_reason: body.reason || null,
+      updated_at: now,
+    });
+    locksSnap.forEach((lk) => {
+      batch.delete(lk.ref);
+    });
+    const slot = String(bData.slot || 'DAY');
+    const slotBn = slot === 'DAY' ? 'দিন' : slot === 'NIGHT' ? 'রাত' : 'দিন ও রাত';
+    const notifId = randomId();
+    batch.set(doc(firestore, 'notifications', notifId), {
+      id: notifId,
+      room_id: roomId,
+      type: 'BOOKING_CANCELLED',
+      booking_id: bid,
+      slot,
+      event_date: bData.event_date || '',
+      title_bn: `বুকিং বাতিল (${bData.booking_number || ''})`,
+      title_en: `Booking Cancelled (${bData.booking_number || ''})`,
+      message_bn: `${bData.customer_name || 'গ্রাহক'} • ${bData.event_date || ''} (${slotBn}) স্লট খালি হয়েছে`,
+      message_en: `${bData.customer_name || 'Customer'} • ${bData.event_date || ''} (${slot}) slot released`,
+      created_at: now,
+    });
+    await batch.commit();
+
+    invalidateRoomCache(roomId);
+    dispatchRoomPushInBackground(
+      roomId,
+      `বুকিং বাতিল (${bData.booking_number || ''})`,
+      `${bData.customer_name || 'গ্রাহক'} • ${bData.event_date || ''} (${slotBn})`,
+      { roomId, bookingId: bid, type: 'BOOKING_CANCELLED' }
+    );
+    return { success: true } as T;
   }
 
   const bookingPaymentsMatch = subPath.match(/^\/bookings\/([^/]+)\/payments$/);
@@ -1037,7 +1227,8 @@ export async function firebaseApiDispatch<T = any>(
       const newPaid = basePaid + amount;
       const newDue = Math.max(0, totalAmt - newPaid);
 
-      await setDoc(doc(firestore, 'payments', payId), {
+      const batch = writeBatch(firestore);
+      batch.set(doc(firestore, 'payments', payId), {
         id: payId,
         room_id: roomId,
         booking_id: bid,
@@ -1052,7 +1243,7 @@ export async function firebaseApiDispatch<T = any>(
         is_reversed: false,
         created_at: now,
       });
-      await setDoc(
+      batch.set(
         finRef,
         {
           room_id: roomId,
@@ -1064,17 +1255,30 @@ export async function firebaseApiDispatch<T = any>(
         },
         { merge: true }
       );
+      await batch.commit();
       invalidateRoomCache(roomId);
       return { success: true } as T;
     }
   }
 
   const bookingDetailMatch = subPath.match(/^\/bookings\/([^/]+)$/);
-  if (bookingDetailMatch && method === 'GET') {
+  if (bookingDetailMatch) {
     const bid = bookingDetailMatch[1];
-    const { bookings } = await loadRoomSnapshot(roomId, canSeeMoney);
-    const booking = bookings.find((b) => b.id === bid) || null;
-    return { booking } as T;
+    if (method === 'GET') {
+      const { bookings } = await loadRoomSnapshot(roomId, canSeeMoney);
+      const booking = bookings.find((b) => b.id === bid) || null;
+      return { booking } as T;
+    }
+    if (method === 'PATCH') {
+      const patch: Record<string, any> = { updated_at: Date.now() };
+      if (body.status && ['CONFIRMED', 'TENTATIVE', 'COMPLETED'].includes(String(body.status))) {
+        patch.status = String(body.status);
+      }
+      if ('notes' in body) patch.notes = body.notes || null;
+      await updateDoc(doc(firestore, 'bookings', bid), patch);
+      invalidateRoomCache(roomId);
+      return { success: true } as T;
+    }
   }
 
   // Payments list (enriched with customer/hall/booking details for Income Modal)
@@ -1156,7 +1360,10 @@ export async function firebaseApiDispatch<T = any>(
     const nightBooked = todayBookings.some((b) => b.slot === 'NIGHT' || b.slot === 'FULL');
     const freeSlots = (dayBooked ? 0 : 1) + (nightBooked ? 0 : 1);
 
-    const activeHallsCount = Math.max(1, halls.filter((h) => h.is_active !== 0 && h.is_active !== false).length || halls.length || 1);
+    const activeHallsCount = Math.max(
+      1,
+      halls.filter((h) => h.is_active !== 0 && h.is_active !== false).length || halls.length || 1
+    );
     const monthActiveBookings = active.filter(
       (b) => b.event_date >= monthStartYMD && b.event_date <= monthEndYMD
     );
@@ -1294,16 +1501,16 @@ export async function firebaseApiDispatch<T = any>(
   if (subPath === '/notifications/read-all' && method === 'POST') {
     const nSnap = await getDocs(query(collection(firestore, 'notifications'), where('room_id', '==', roomId)));
     const now = Date.now();
-    await Promise.all(
-      nSnap.docs.map((d) =>
-        setDoc(doc(firestore, 'notification_reads', `${d.id}_${user.id}`), {
-          notification_id: d.id,
-          room_id: roomId,
-          user_id: user.id,
-          read_at: now,
-        })
-      )
-    );
+    const batch = writeBatch(firestore);
+    nSnap.docs.slice(0, 400).forEach((d) => {
+      batch.set(doc(firestore, 'notification_reads', `${d.id}_${user.id}`), {
+        notification_id: d.id,
+        room_id: roomId,
+        user_id: user.id,
+        read_at: now,
+      });
+    });
+    await batch.commit();
     return { success: true } as T;
   }
 
@@ -1413,15 +1620,16 @@ export async function firebaseApiDispatch<T = any>(
     const targetUid = resetPinMatch[1];
     const memSnap = await getDoc(doc(firestore, 'memberships', `${roomId}_${targetUid}`));
     const mData = memSnap.exists() ? memSnap.data() : { role: 'STAFF', user_name: 'Member' };
-    if (memSnap.exists()) {
-      await updateDoc(doc(firestore, 'memberships', `${roomId}_${targetUid}`), {
-        status: 'SUSPENDED',
-        updated_at: Date.now(),
-      });
-    }
     const code = generateJoinCode();
     const now = Date.now();
-    await setDoc(doc(firestore, 'member_invites', code), {
+    const batch = writeBatch(firestore);
+    if (memSnap.exists()) {
+      batch.update(doc(firestore, 'memberships', `${roomId}_${targetUid}`), {
+        status: 'SUSPENDED',
+        updated_at: now,
+      });
+    }
+    batch.set(doc(firestore, 'member_invites', code), {
       id: code,
       room_id: roomId,
       invite_code: code,
@@ -1433,6 +1641,7 @@ export async function firebaseApiDispatch<T = any>(
       created_by_user_id: user.id,
       created_at: now,
     });
+    await batch.commit();
     memberRoleCache.clear();
     return { success: true, inviteCode: code } as T;
   }

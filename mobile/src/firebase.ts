@@ -1,5 +1,5 @@
 import { initializeApp, getApps, getApp, type FirebaseApp } from 'firebase/app';
-import { initializeFirestore, getFirestore, type Firestore } from 'firebase/firestore';
+import { getFirestore, type Firestore } from 'firebase/firestore/lite';
 import * as FirebaseAuthNS from 'firebase/auth';
 import { initializeAuth, getAuth, type Auth, type Persistence } from 'firebase/auth';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -69,18 +69,13 @@ if (getApps().length === 0) {
   } catch {
     firebaseAuth = getAuth(app);
   }
-  try {
-    firestore = initializeFirestore(app, {
-      experimentalForceLongPolling: true,
-    });
-  } catch {
-    firestore = getFirestore(app);
-  }
 } else {
   app = getApp();
   firebaseAuth = getAuth(app);
-  firestore = getFirestore(app);
 }
+
+// Stateless HTTP/2 REST client (eliminates 15-30s RN WebChannel / long-polling stream stalls)
+firestore = getFirestore(app);
 
 export { app, firestore, firebaseAuth };
 export default app;

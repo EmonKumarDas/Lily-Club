@@ -55,6 +55,7 @@ export const BookingModal: React.FC<BookingModalProps> = ({
   const [advance, setAdvance] = useState('0');
   const [status, setStatus] = useState<'TENTATIVE' | 'CONFIRMED'>('CONFIRMED');
   const [saving, setSaving] = useState(false);
+  const savingLockRef = useRef(false);
   const [custPickerOpen, setCustPickerOpen] = useState(false);
   const [custQuery, setCustQuery] = useState('');
   const [datePickerOpen, setDatePickerOpen] = useState(false);
@@ -97,6 +98,7 @@ export const BookingModal: React.FC<BookingModalProps> = ({
   }, [visible, initialDate, initialSlot, customers]);
 
   const handleSave = async () => {
+    if (savingLockRef.current || saving) return;
     if (!/^\d{4}-\d{2}-\d{2}$/.test(eventDate)) {
       Alert.alert(
         lang === 'bn' ? 'তথ্য অসম্পূর্ণ' : 'Missing Fields',
@@ -112,7 +114,7 @@ export const BookingModal: React.FC<BookingModalProps> = ({
       return;
     }
 
-    let resolvedCustomerId = customerId;
+    const resolvedCustomerId = customerId;
     if (customerMode === 'NEW') {
       if (newCustName.trim().length < 2 || newCustPhone.trim().length < 5) {
         Alert.alert(
@@ -131,39 +133,21 @@ export const BookingModal: React.FC<BookingModalProps> = ({
       return;
     }
 
+    savingLockRef.current = true;
     setSaving(true);
     try {
-      if (customerMode === 'NEW') {
-        try {
-          const custRes = await apiFetch<{ customer: any }>(`/api/rooms/${roomId}/customers`, {
-            method: 'POST',
-            body: JSON.stringify({
-              name: newCustName.trim(),
-              phone: newCustPhone.trim(),
-              address: newCustLocation.trim() || null,
-            }),
-          });
-          resolvedCustomerId = custRes.customer.id;
-        } catch (custErr: any) {
-          if (custErr?.status === 409) {
-            const checkRes = await apiFetch<{ exists: boolean; customer?: any }>(
-              `/api/rooms/${roomId}/customers/check-phone?phone=${encodeURIComponent(newCustPhone.trim())}`
-            );
-            if (checkRes.exists && checkRes.customer?.id) {
-              resolvedCustomerId = checkRes.customer.id;
-            } else {
-              throw custErr;
-            }
-          } else {
-            throw custErr;
-          }
-        }
-      }
-
       await apiFetch(`/api/rooms/${roomId}/bookings`, {
         method: 'POST',
         body: JSON.stringify({
-          customer_id: resolvedCustomerId,
+          ...(customerMode === 'NEW'
+            ? {
+                new_customer: {
+                  name: newCustName.trim(),
+                  phone: newCustPhone.trim(),
+                  address: newCustLocation.trim() || null,
+                },
+              }
+            : { customer_id: resolvedCustomerId }),
           event_date: eventDate,
           slot,
           event_type: eventType,
@@ -173,12 +157,13 @@ export const BookingModal: React.FC<BookingModalProps> = ({
           status,
         }),
       });
-      onCreated();
       onClose();
+      void onCreated();
     } catch (err: any) {
       Alert.alert(lang === 'bn' ? 'বুকিং হয়নি' : 'Booking Failed', err.message);
     } finally {
       setSaving(false);
+      savingLockRef.current = false;
     }
   };
 
@@ -435,10 +420,15 @@ export const BookingModal: React.FC<BookingModalProps> = ({
           <TouchableOpacity
             onPress={handleSave}
             disabled={saving}
-            style={[styles.saveBtn, { backgroundColor: colors.primary }]}
+            style={[styles.saveBtn, { backgroundColor: colors.primary, opacity: saving ? 0.75 : 1 }]}
           >
             {saving ? (
-              <ActivityIndicator color="#fff" />
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                <ActivityIndicator size="small" color="#fff" />
+                <Text style={styles.saveBtnText}>
+                  {lang === 'bn' ? 'বুকিং সংরক্ষণ হচ্ছে...' : 'Saving booking...'}
+                </Text>
+              </View>
             ) : (
               <Text style={styles.saveBtnText}>
                 {lang === 'bn' ? 'বুকিং সংরক্ষণ করুন' : 'Save Booking'} ({formatCurrency(Number(price || 0), lang)})
