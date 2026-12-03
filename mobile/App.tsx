@@ -568,7 +568,10 @@ function MainApp({ onCheckUpdates }: { onCheckUpdates: () => void }) {
     setAuthLoading(true);
     setServerError(null);
     try {
-      await firebaseAuth.authStateReady();
+      await Promise.race([
+        firebaseAuth.authStateReady(),
+        new Promise((resolve) => setTimeout(resolve, 5000)),
+      ]);
       const fbUser = firebaseAuth.currentUser;
       if (!fbUser) {
         await setAuthToken(null);
@@ -576,31 +579,33 @@ function MainApp({ onCheckUpdates }: { onCheckUpdates: () => void }) {
         setActiveRoom(null);
         return;
       }
-      // Verify the user is not disabled or deleted in Firebase Auth
-      try {
-        await fbUser.reload();
-      } catch (reloadErr: any) {
+      // Verify in background (non-blocking) whether user was disabled/deleted in Firebase Auth
+      void fbUser.reload().catch((reloadErr: any) => {
         if (
           reloadErr?.code === 'auth/user-disabled' ||
           reloadErr?.code === 'auth/user-not-found' ||
           reloadErr?.code === 'auth/user-token-expired'
         ) {
-          await setAuthToken(null);
+          void setAuthToken(null);
           setUser(null);
           setActiveRoom(null);
-          return;
         }
-      }
+      });
       await setAuthToken(fbUser.uid);
 
-      const me = await apiFetch<{
-        authenticated: boolean;
-        user: any;
-        userRooms?: any[];
-        rooms?: any[];
-        activeRoom: any;
-        activeMember: any;
-      }>('/api/auth/me');
+      const me = await Promise.race([
+        apiFetch<{
+          authenticated: boolean;
+          user: any;
+          userRooms?: any[];
+          rooms?: any[];
+          activeRoom: any;
+          activeMember: any;
+        }>('/api/auth/me'),
+        new Promise<never>((_, reject) =>
+          setTimeout(() => reject(new Error('সংযোগে সময় বেশি লাগছে, অনুগ্রহ করে পুনরায় চেষ্টা করুন।')), 12000)
+        ),
+      ]);
 
       setUser(me.user);
       setRooms(me.userRooms || me.rooms || []);

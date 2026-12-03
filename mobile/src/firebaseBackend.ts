@@ -113,51 +113,83 @@ async function getMemberRole(roomId: string, uid: string): Promise<string | null
   return String(d.role || 'VIEWER');
 }
 
+const roomBookingsCache = new Map<
+  string,
+  { ts: number; promise: Promise<{ bookings: any[]; custMap: Map<string, any>; hallMap: Map<string, any> }> }
+>();
+
+function invalidateRoomCache(roomId?: string) {
+  if (!roomId) {
+    roomBookingsCache.clear();
+    return;
+  }
+  for (const key of Array.from(roomBookingsCache.keys())) {
+    if (key.startsWith(`${roomId}:`)) roomBookingsCache.delete(key);
+  }
+}
+
 async function loadRoomBookingsWithDetails(roomId: string, canSeeMoney: boolean) {
-  const [bSnap, cSnap, hSnap, fSnap] = await Promise.all([
-    getDocs(query(collection(firestore, 'bookings'), where('room_id', '==', roomId))),
-    getDocs(query(collection(firestore, 'customers'), where('room_id', '==', roomId))),
-    getDocs(query(collection(firestore, 'halls'), where('room_id', '==', roomId))),
-    canSeeMoney
-      ? getDocs(query(collection(firestore, 'booking_financials'), where('room_id', '==', roomId)))
-      : Promise.resolve(null),
-  ]);
+  const cacheKey = `${roomId}:${canSeeMoney ? '1' : '0'}`;
+  const now = Date.now();
+  const cached = roomBookingsCache.get(cacheKey);
+  if (cached && now - cached.ts < 5000) {
+    return cached.promise;
+  }
 
-  const custMap = new Map<string, any>();
-  cSnap.forEach((d) => custMap.set(d.id, { id: d.id, ...d.data() }));
-  const hallMap = new Map<string, any>();
-  hSnap.forEach((d) => hallMap.set(d.id, { id: d.id, ...d.data() }));
-  const finMap = new Map<string, any>();
-  if (fSnap) fSnap.forEach((d) => finMap.set(d.id, d.data()));
+  const promise = (async () => {
+    const [bSnap, cSnap, hSnap, fSnap] = await Promise.all([
+      getDocs(query(collection(firestore, 'bookings'), where('room_id', '==', roomId))),
+      getDocs(query(collection(firestore, 'customers'), where('room_id', '==', roomId))),
+      getDocs(query(collection(firestore, 'halls'), where('room_id', '==', roomId))),
+      canSeeMoney
+        ? getDocs(query(collection(firestore, 'booking_financials'), where('room_id', '==', roomId)))
+        : Promise.resolve(null),
+    ]);
 
-  const list: any[] = [];
-  bSnap.forEach((d) => {
-    const raw = d.data();
-    if (raw.is_deleted) return;
-    const cust = custMap.get(raw.customer_id);
-    const hall = hallMap.get(raw.hall_id);
-    const fin = finMap.get(d.id) || {};
-    list.push({
-      id: d.id,
-      ...raw,
-      customer_name: raw.customer_name || cust?.name || 'Customer',
-      customer_phone: raw.customer_phone || cust?.phone || '',
-      hall_name: raw.hall_name || hall?.name || 'Main Hall',
-      ...(canSeeMoney
-        ? {
-            base_price: Number(fin.base_price ?? raw.base_price ?? 0),
-            hall_rent: Number(fin.hall_rent ?? raw.hall_rent ?? 0),
-            extra_services_amount: Number(fin.extra_services_amount ?? raw.extra_services_amount ?? 0),
-            total_amount: Number(fin.total_amount ?? raw.total_amount ?? 0),
-            advance_amount: Number(fin.advance_amount ?? raw.advance_amount ?? 0),
-            due_amount: Number(fin.due_amount ?? raw.due_amount ?? 0),
-          }
-        : {}),
+    const custMap = new Map<string, any>();
+    cSnap.forEach((d) => custMap.set(d.id, { id: d.id, ...d.data() }));
+    const hallMap = new Map<string, any>();
+    hSnap.forEach((d) => hallMap.set(d.id, { id: d.id, ...d.data() }));
+    const finMap = new Map<string, any>();
+    if (fSnap) fSnap.forEach((d) => finMap.set(d.id, d.data()));
+
+    const list: any[] = [];
+    bSnap.forEach((d) => {
+      const raw = d.data();
+      if (raw.is_deleted) return;
+      const cust = custMap.get(raw.customer_id);
+      const hall = hallMap.get(raw.hall_id);
+      const fin = finMap.get(d.id) || {};
+      list.push({
+        id: d.id,
+        ...raw,
+        customer_name: raw.customer_name || cust?.name || 'Customer',
+        customer_phone: raw.customer_phone || cust?.phone || '',
+        hall_name: raw.hall_name || hall?.name || 'Main Hall',
+        ...(canSeeMoney
+          ? {
+              base_price: Number(fin.base_price ?? raw.base_price ?? 0),
+              hall_rent: Number(fin.hall_rent ?? raw.hall_rent ?? 0),
+              extra_services_amount: Number(fin.extra_services_amount ?? raw.extra_services_amount ?? 0),
+              total_amount: Number(fin.total_amount ?? raw.total_amount ?? 0),
+              advance_amount: Number(fin.advance_amount ?? raw.advance_amount ?? 0),
+              due_amount: Number(fin.due_amount ?? raw.due_amount ?? 0),
+            }
+          : {}),
+      });
     });
-  });
 
-  list.sort((a, b) => String(b.event_date || '').localeCompare(String(a.event_date || '')) || Number(b.created_at || 0) - Number(a.created_at || 0));
-  return { bookings: list, custMap, hallMap };
+    list.sort(
+      (a, b) =>
+        String(b.event_date || '').localeCompare(String(a.event_date || '')) ||
+        Number(b.created_at || 0) - Number(a.created_at || 0)
+    );
+    return { bookings: list, custMap, hallMap };
+  })();
+
+  roomBookingsCache.set(cacheKey, { ts: now, promise });
+  promise.catch(() => roomBookingsCache.delete(cacheKey));
+  return promise;
 }
 
 export async function firebaseApiDispatch<T = any>(
@@ -166,6 +198,9 @@ export async function firebaseApiDispatch<T = any>(
 ): Promise<T> {
   const method = (options.method || 'GET').toUpperCase();
   const { path, params } = parseQuery(endpoint);
+  if (method !== 'GET') {
+    invalidateRoomCache();
+  }
   let body: any = {};
   if (typeof options.body === 'string' && options.body.trim()) {
     try {
@@ -289,29 +324,32 @@ export async function firebaseApiDispatch<T = any>(
     const memberships: any[] = [];
     mSnap.forEach((d) => memberships.push({ id: d.id, ...d.data() }));
 
-    const userRooms: any[] = [];
-    for (const m of memberships) {
-      try {
-        const rSnap = await getDoc(doc(firestore, 'rooms', m.room_id));
-        if (!rSnap.exists()) continue;
-        const rData = rSnap.data();
-        if (rData.is_deleted) continue;
-        let joinCode: string | undefined;
-        if (m.role === 'OWNER' && m.status === 'ACTIVE') {
-          const sSnap = await getDoc(doc(firestore, 'room_secrets', m.room_id));
-          if (sSnap.exists()) joinCode = sSnap.data().join_code;
+    const roomResults = await Promise.all(
+      memberships.map(async (m) => {
+        try {
+          const [rSnap, sSnap] = await Promise.all([
+            getDoc(doc(firestore, 'rooms', m.room_id)),
+            m.role === 'OWNER' && m.status === 'ACTIVE'
+              ? getDoc(doc(firestore, 'room_secrets', m.room_id))
+              : Promise.resolve(null),
+          ]);
+          if (!rSnap.exists()) return null;
+          const rData = rSnap.data();
+          if (rData.is_deleted) return null;
+          const joinCode = sSnap && sSnap.exists() ? sSnap.data().join_code : undefined;
+          return {
+            id: rSnap.id,
+            ...rData,
+            ...(joinCode ? { join_code: joinCode } : {}),
+            role: m.role,
+            member_status: m.status,
+          };
+        } catch {
+          return null;
         }
-        userRooms.push({
-          id: rSnap.id,
-          ...rData,
-          ...(joinCode ? { join_code: joinCode } : {}),
-          role: m.role,
-          member_status: m.status,
-        });
-      } catch {
-        // Skip unreadable rooms
-      }
-    }
+      })
+    );
+    const userRooms: any[] = roomResults.filter(Boolean);
 
     const savedRoomId = await AsyncStorage.getItem(KEY_ACTIVE_ROOM);
     let activeRoom =

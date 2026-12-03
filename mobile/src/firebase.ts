@@ -1,5 +1,5 @@
 import { initializeApp, getApps, getApp, type FirebaseApp } from 'firebase/app';
-import { getFirestore, type Firestore } from 'firebase/firestore';
+import { initializeFirestore, getFirestore, type Firestore } from 'firebase/firestore';
 import { initializeAuth, getAuth, type Auth } from 'firebase/auth';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
@@ -39,12 +39,18 @@ if (getApps().length === 0) {
   } catch {
     firebaseAuth = getAuth(app);
   }
+  try {
+    firestore = initializeFirestore(app, {
+      experimentalForceLongPolling: true,
+    });
+  } catch {
+    firestore = getFirestore(app);
+  }
 } else {
   app = getApp();
   firebaseAuth = getAuth(app);
+  firestore = getFirestore(app);
 }
-
-firestore = getFirestore(app);
 
 export { app, firestore, firebaseAuth };
 export default app;
