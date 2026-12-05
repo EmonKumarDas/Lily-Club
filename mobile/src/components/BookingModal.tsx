@@ -9,12 +9,12 @@ import {
   FlatList,
   StyleSheet,
   ActivityIndicator,
-  Alert,
   Keyboard,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { SafeScreen } from './ScreenShell';
 import { DatePickerModal } from './DatePickerModal';
+import { PrettyAlertModal, usePrettyAlert } from './PrettyAlertModal';
 import { AppColors } from '../theme';
 import { apiFetch } from '../api';
 import { formatCurrency, formatDualDateFromYMD, getTodayDhakaYMD } from '../dateUtils';
@@ -61,6 +61,7 @@ export const BookingModal: React.FC<BookingModalProps> = ({
   const [datePickerOpen, setDatePickerOpen] = useState(false);
   const [keyboardHeight, setKeyboardHeight] = useState(0);
   const scrollRef = useRef<any>(null);
+  const { alertState, showAlert, hideAlert } = usePrettyAlert();
 
   useEffect(() => {
     const showSub = Keyboard.addListener('keyboardDidShow', (e) => {
@@ -100,16 +101,18 @@ export const BookingModal: React.FC<BookingModalProps> = ({
   const handleSave = async () => {
     if (savingLockRef.current || saving) return;
     if (!/^\d{4}-\d{2}-\d{2}$/.test(eventDate)) {
-      Alert.alert(
+      showAlert(
         lang === 'bn' ? 'তথ্য অসম্পূর্ণ' : 'Missing Fields',
-        lang === 'bn' ? 'সঠিক তারিখ নির্বাচন করুন।' : 'Please select a valid date.'
+        lang === 'bn' ? 'সঠিক তারিখ নির্বাচন করুন।' : 'Please select a valid date.',
+        'warning'
       );
       return;
     }
     if (eventDate < getTodayDhakaYMD()) {
-      Alert.alert(
+      showAlert(
         lang === 'bn' ? 'অবৈধ তারিখ' : 'Past Date Not Allowed',
-        lang === 'bn' ? 'অতীত তারিখে বুকিং করা যাবে না।' : 'You cannot create a booking on a past date.'
+        lang === 'bn' ? 'অতীত তারিখে বুকিং করা যাবে না।' : 'You cannot create a booking on a past date.',
+        'warning'
       );
       return;
     }
@@ -117,18 +120,20 @@ export const BookingModal: React.FC<BookingModalProps> = ({
     const resolvedCustomerId = customerId;
     if (customerMode === 'NEW') {
       if (newCustName.trim().length < 2 || newCustPhone.trim().length < 5) {
-        Alert.alert(
+        showAlert(
           lang === 'bn' ? 'গ্রাহকের তথ্য দিন' : 'Customer Info Required',
           lang === 'bn'
             ? 'গ্রাহকের নাম (কমপক্ষে ২ অক্ষর) এবং সঠিক ফোন নম্বর দিন।'
-            : 'Please enter customer name and valid phone number.'
+            : 'Please enter customer name and valid phone number.',
+          'warning'
         );
         return;
       }
     } else if (!resolvedCustomerId) {
-      Alert.alert(
+      showAlert(
         lang === 'bn' ? 'গ্রাহক নির্বাচন করুন' : 'Select Customer',
-        lang === 'bn' ? 'তালিকা থেকে একজন গ্রাহক নির্বাচন করুন।' : 'Please select an existing customer.'
+        lang === 'bn' ? 'তালিকা থেকে একজন গ্রাহক নির্বাচন করুন।' : 'Please select an existing customer.',
+        'warning'
       );
       return;
     }
@@ -160,7 +165,7 @@ export const BookingModal: React.FC<BookingModalProps> = ({
       onClose();
       void onCreated();
     } catch (err: any) {
-      Alert.alert(lang === 'bn' ? 'বুকিং হয়নি' : 'Booking Failed', err.message);
+      showAlert(lang === 'bn' ? 'বুকিং হয়নি' : 'Booking Failed', err.message, 'error');
     } finally {
       setSaving(false);
       savingLockRef.current = false;
@@ -519,6 +524,7 @@ export const BookingModal: React.FC<BookingModalProps> = ({
           onClose={() => setDatePickerOpen(false)}
           onSelectYMD={(ymd) => setEventDate(ymd)}
         />
+        <PrettyAlertModal alert={alertState} onDismiss={hideAlert} colors={colors} lang={lang} />
       </SafeScreen>
     </Modal>
   );

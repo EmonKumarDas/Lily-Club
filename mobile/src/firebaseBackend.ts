@@ -360,6 +360,17 @@ async function loadRoomSnapshot(roomId: string, canSeeMoney: boolean): Promise<R
   return entry.promise;
 }
 
+function buildMemberSyntheticEmail(loginName: string, joinCode: string): string {
+  const ascii = loginName.toLowerCase().replace(/[^a-z0-9]/g, '');
+  const local =
+    ascii ||
+    `u${Array.from(loginName)
+      .map((ch) => (ch.codePointAt(0) || 0).toString(16))
+      .join('')
+      .slice(0, 16)}`;
+  return `${local}.${joinCode.toLowerCase()}@member.lilycc.app`;
+}
+
 export async function firebaseApiDispatch<T = any>(
   endpoint: string,
   options: RequestInit & { idempotencyKey?: string } = {}
@@ -401,7 +412,7 @@ export async function firebaseApiDispatch<T = any>(
       throw new Error('রুম আইডি, ইনভাইট কোড, লগইন নাম এবং ৬+ ডিজিটের পিন দিন।');
     }
 
-    const syntheticEmail = `${loginName.toLowerCase().replace(/[^a-z0-9]/g, '')}.${joinCode.toLowerCase()}@member.lilycc.app`;
+    const syntheticEmail = buildMemberSyntheticEmail(loginName, joinCode);
     const syntheticPass = `LilyCC#${pin}#Pin`;
     let cred;
     try {
@@ -471,7 +482,7 @@ export async function firebaseApiDispatch<T = any>(
     if (!joinCode || !loginName || pin.length < 6) {
       throw new Error('রুম আইডি, লগইন নাম এবং ৬+ ডিজিটের পিন দিন।');
     }
-    const syntheticEmail = `${loginName.toLowerCase().replace(/[^a-z0-9]/g, '')}.${joinCode.toLowerCase()}@member.lilycc.app`;
+    const syntheticEmail = buildMemberSyntheticEmail(loginName, joinCode);
     const syntheticPass = `LilyCC#${pin}#Pin`;
     const cred = await signInWithEmailAndPassword(firebaseAuth, syntheticEmail, syntheticPass);
     invalidateAllBackendCaches();

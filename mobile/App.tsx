@@ -11,7 +11,6 @@ import {
   ActivityIndicator,
   RefreshControl,
   Modal,
-  Alert,
   Linking,
   StatusBar,
   Animated,
@@ -62,6 +61,7 @@ import { BookingModal } from './src/components/BookingModal';
 import { BookingDetailSheet } from './src/components/BookingDetailSheet';
 import { DatePickerModal } from './src/components/DatePickerModal';
 import { SafeScreen, useResponsiveLayout } from './src/components/ScreenShell';
+import { PrettyAlertModal, usePrettyAlert } from './src/components/PrettyAlertModal';
 
 SplashScreen.preventAutoHideAsync().catch(() => { });
 
@@ -100,6 +100,7 @@ export default function App() {
     | null
   >(null);
   const [reloadingUpdate, setReloadingUpdate] = useState(false);
+  const { alertState: rootAlertState, showAlert: showRootAlert, hideAlert: hideRootAlert } = usePrettyAlert();
 
   const checkForAppUpdates = useCallback(async (manual = false) => {
     let foundUpdate = false;
@@ -143,9 +144,10 @@ export default function App() {
     }
 
     if (manual && !foundUpdate) {
-      Alert.alert(
+      showRootAlert(
         'আপডেট চেক সম্পন্ন',
-        'আপনি বর্তমানে অ্যাপের সর্বশেষ সংস্করণ ব্যবহার করছেন।'
+        'আপনি বর্তমানে অ্যাপের সর্বশেষ সংস্করণ ব্যবহার করছেন।',
+        'success'
       );
     }
   }, []);
@@ -277,6 +279,7 @@ export default function App() {
           </View>
         </View>
       </Modal>
+      <PrettyAlertModal alert={rootAlertState} onDismiss={hideRootAlert} colors={LIGHT_COLORS} lang="bn" />
     </>
   );
 }
@@ -375,6 +378,7 @@ function MainApp({ onCheckUpdates }: { onCheckUpdates: () => void }) {
   const [tabHistory, setTabHistory] = useState<TabKey[]>([]);
   const [toastMsg, setToastMsg] = useState<{ text: string; type: 'error' | 'info' } | null>(null);
   const [refreshing, setRefreshing] = useState(false);
+  const { alertState, showAlert, hideAlert } = usePrettyAlert();
 
   const showToast = useCallback((text: string, type: 'error' | 'info' = 'info') => {
     setToastMsg({ text, type });
@@ -943,7 +947,7 @@ function MainApp({ onCheckUpdates }: { onCheckUpdates: () => void }) {
       setCustHistoryData(res.customer || c);
       setCustHistoryBookings(res.bookings || []);
     } catch (err: any) {
-      Alert.alert('Error', err.message);
+      showAlert(lang === 'bn' ? 'ত্রুটি' : 'Error', err.message, 'error');
     } finally {
       setCustHistoryLoading(false);
     }
@@ -953,7 +957,7 @@ function MainApp({ onCheckUpdates }: { onCheckUpdates: () => void }) {
     if (savingExpenseRef.current || savingExpense) return;
     const amt = parseFloat(expAmount);
     if (!activeRoom || !amt || amt <= 0) {
-      Alert.alert(lang === 'bn' ? 'সঠিক পরিমাণ দিন' : 'Enter valid amount');
+      showAlert(lang === 'bn' ? 'সঠিক পরিমাণ দিন' : 'Enter valid amount', undefined, 'warning');
       return;
     }
     savingExpenseRef.current = true;
@@ -974,7 +978,7 @@ function MainApp({ onCheckUpdates }: { onCheckUpdates: () => void }) {
       showToast(lang === 'bn' ? 'খরচ সংরক্ষণ করা হয়েছে!' : 'Expense saved!', 'info');
       void Promise.all([loadRoomData(), loadPeriodFinancials()]);
     } catch (err: any) {
-      Alert.alert('Error', err.message);
+      showAlert(lang === 'bn' ? 'ত্রুটি' : 'Error', err.message, 'error');
     } finally {
       setSavingExpense(false);
       savingExpenseRef.current = false;
@@ -1057,7 +1061,7 @@ function MainApp({ onCheckUpdates }: { onCheckUpdates: () => void }) {
             ? 'আপনার অ্যাকাউন্ট নিষ্ক্রিয় করা হয়েছে। অ্যাডমিনের সাথে যোগাযোগ করুন।'
             : 'Your account has been disabled. Please contact admin.'
           : err?.message || 'Google Sign-In failed';
-      Alert.alert(lang === 'bn' ? 'লগইন ব্যর্থ' : 'Login Failed', msg);
+      showAlert(lang === 'bn' ? 'লগইন ব্যর্থ' : 'Login Failed', msg, 'error');
     } finally {
       setAuthLoading(false);
       actionLockRef.current = false;
@@ -1067,16 +1071,18 @@ function MainApp({ onCheckUpdates }: { onCheckUpdates: () => void }) {
   const handleMemberAuthSubmit = async () => {
     if (actionLockRef.current || loginRoleTab === 'OWNER') return;
     if (!memberRoomId.trim() || !memberLoginName.trim() || !memberPin.trim()) {
-      Alert.alert(
+      showAlert(
         lang === 'bn' ? 'তথ্য অসম্পূর্ণ' : 'Missing Details',
-        lang === 'bn' ? 'রুম আইডি, লগইন নাম এবং ৬+ ডিজিটের পিন দিন।' : 'Enter Room ID, Login Name, and 6+ digit PIN.'
+        lang === 'bn' ? 'রুম আইডি, লগইন নাম এবং ৬+ ডিজিটের পিন দিন।' : 'Enter Room ID, Login Name, and 6+ digit PIN.',
+        'warning'
       );
       return;
     }
     if (memberLoginMode === 'INVITE' && !memberInviteCode.trim()) {
-      Alert.alert(
+      showAlert(
         lang === 'bn' ? 'ইনভাইট কোড দিন' : 'Invite Code Required',
-        lang === 'bn' ? 'মালিকের দেওয়া এক-ব্যবহারযোগ্য ইনভাইট কোডটি লিখুন।' : 'Enter the single-use invite code issued by the Owner.'
+        lang === 'bn' ? 'মালিকের দেওয়া এক-ব্যবহারযোগ্য ইনভাইট কোডটি লিখুন।' : 'Enter the single-use invite code issued by the Owner.',
+        'warning'
       );
       return;
     }
@@ -1120,7 +1126,7 @@ function MainApp({ onCheckUpdates }: { onCheckUpdates: () => void }) {
         await loadSession();
       }
     } catch (err: any) {
-      Alert.alert(lang === 'bn' ? 'লগইন ব্যর্থ' : 'Login Failed', err.message);
+      showAlert(lang === 'bn' ? 'লগইন ব্যর্থ' : 'Login Failed', err.message, 'error');
     } finally {
       setMemberSubmitting(false);
       actionLockRef.current = false;
@@ -1162,7 +1168,7 @@ function MainApp({ onCheckUpdates }: { onCheckUpdates: () => void }) {
       const invRes = await apiFetch<{ invites: any[] }>(`/api/rooms/${activeRoom.id}/invites`);
       setInvitesList(invRes.invites || []);
     } catch (err: any) {
-      Alert.alert('Error', err.message);
+      showAlert(lang === 'bn' ? 'ত্রুটি' : 'Error', err.message, 'error');
     } finally {
       setCreatingInvite(false);
     }
@@ -1261,7 +1267,7 @@ function MainApp({ onCheckUpdates }: { onCheckUpdates: () => void }) {
       await loadSession();
       setActiveTab('home');
     } catch (err: any) {
-      Alert.alert('Error', err.message);
+      showAlert(lang === 'bn' ? 'ত্রুটি' : 'Error', err.message, 'error');
     } finally {
       actionLockRef.current = false;
     }
@@ -1283,7 +1289,7 @@ function MainApp({ onCheckUpdates }: { onCheckUpdates: () => void }) {
       setCreateRoomOpen(false);
       await handleSwitchRoom(res.room.id);
     } catch (err: any) {
-      Alert.alert('Error', err.message);
+      showAlert(lang === 'bn' ? 'ত্রুটি' : 'Error', err.message, 'error');
     } finally {
       setSavingRoom(false);
       savingRoomRef.current = false;
@@ -1300,10 +1306,10 @@ function MainApp({ onCheckUpdates }: { onCheckUpdates: () => void }) {
         body: JSON.stringify({ joinCode: joinCodeInput.trim().toUpperCase() }),
       });
       setJoinCodeInput('');
-      Alert.alert(lang === 'bn' ? 'সফল' : 'Submitted', res.messageBn || res.messageEn || 'Joined');
+      showAlert(lang === 'bn' ? 'সফল' : 'Submitted', res.messageBn || res.messageEn || 'Joined', 'success');
       await loadSession();
     } catch (err: any) {
-      Alert.alert('Error', err.message);
+      showAlert(lang === 'bn' ? 'ত্রুটি' : 'Error', err.message, 'error');
     } finally {
       setSavingRoom(false);
       savingRoomRef.current = false;
@@ -1313,7 +1319,7 @@ function MainApp({ onCheckUpdates }: { onCheckUpdates: () => void }) {
   const handleAddCustomer = async () => {
     if (savingCustomerRef.current || savingCustomer) return;
     if (!activeRoom || !newCustName.trim() || !newCustPhone.trim()) {
-      Alert.alert(lang === 'bn' ? 'নাম ও ফোন দিন' : 'Name & phone required');
+      showAlert(lang === 'bn' ? 'নাম ও ফোন দিন' : 'Name & phone required', undefined, 'warning');
       return;
     }
     savingCustomerRef.current = true;
@@ -1334,7 +1340,7 @@ function MainApp({ onCheckUpdates }: { onCheckUpdates: () => void }) {
       showToast(lang === 'bn' ? 'গ্রাহক যুক্ত করা হয়েছে!' : 'Customer added!', 'info');
       void loadRoomData();
     } catch (err: any) {
-      Alert.alert('Error', err.message);
+      showAlert(lang === 'bn' ? 'ত্রুটি' : 'Error', err.message, 'error');
     } finally {
       setSavingCustomer(false);
       savingCustomerRef.current = false;
@@ -1351,11 +1357,12 @@ function MainApp({ onCheckUpdates }: { onCheckUpdates: () => void }) {
     try {
       const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
       if (!perm.granted) {
-        Alert.alert(
+        showAlert(
           lang === 'bn' ? 'অনুমতি প্রয়োজন' : 'Permission Required',
           lang === 'bn'
             ? 'ফোন থেকে ছবি নির্বাচন করতে গ্যালারি অনুমতি দিন।'
-            : 'Please allow photo library access to choose a profile picture.'
+            : 'Please allow photo library access to choose a profile picture.',
+          'warning'
         );
         return;
       }
@@ -1375,13 +1382,13 @@ function MainApp({ onCheckUpdates }: { onCheckUpdates: () => void }) {
         }
       }
     } catch (err: any) {
-      Alert.alert('Error', err?.message || 'Could not pick image');
+      showAlert(lang === 'bn' ? 'ত্রুটি' : 'Error', err?.message || 'Could not pick image', 'error');
     }
   };
 
   const handleSaveProfile = async () => {
     if (!editProfileName.trim()) {
-      Alert.alert(lang === 'bn' ? 'নাম দিন' : 'Name required');
+      showAlert(lang === 'bn' ? 'নাম দিন' : 'Name required', undefined, 'warning');
       return;
     }
     setSavingProfile(true);
@@ -1401,7 +1408,7 @@ function MainApp({ onCheckUpdates }: { onCheckUpdates: () => void }) {
       setProfileModalOpen(false);
       showToast(lang === 'bn' ? 'আপনার প্রোফাইল আপডেট হয়েছে!' : 'Profile updated!', 'info');
     } catch (err: any) {
-      Alert.alert('Error', err.message);
+      showAlert(lang === 'bn' ? 'ত্রুটি' : 'Error', err.message, 'error');
     } finally {
       setSavingProfile(false);
     }
@@ -1442,9 +1449,10 @@ function MainApp({ onCheckUpdates }: { onCheckUpdates: () => void }) {
     try {
       const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
       if (!perm.granted) {
-        Alert.alert(
+        showAlert(
           lang === 'bn' ? 'অনুমতি প্রয়োজন' : 'Permission Required',
-          lang === 'bn' ? 'গ্যালারি থেকে লোগো ছবি নির্বাচনের অনুমতি দিন।' : 'Allow photo library access to select a logo image.'
+          lang === 'bn' ? 'গ্যালারি থেকে লোগো ছবি নির্বাচনের অনুমতি দিন।' : 'Allow photo library access to select a logo image.',
+          'warning'
         );
         return;
       }
@@ -1459,26 +1467,27 @@ function MainApp({ onCheckUpdates }: { onCheckUpdates: () => void }) {
       const asset = res.assets[0];
       const mime = asset.mimeType || 'image/png';
       if (!/^image\/(png|jpeg|jpg|webp)$/i.test(mime)) {
-        Alert.alert(
+        showAlert(
           lang === 'bn' ? 'শুধুমাত্র ছবি অনুমোদিত' : 'Images Only',
-          lang === 'bn' ? 'অনুগ্রহ করে PNG, JPG অথবা WEBP ফরম্যাটের ছবি নির্বাচন করুন।' : 'Please select a PNG, JPG, or WEBP image.'
+          lang === 'bn' ? 'অনুগ্রহ করে PNG, JPG অথবা WEBP ফরম্যাটের ছবি নির্বাচন করুন।' : 'Please select a PNG, JPG, or WEBP image.',
+          'warning'
         );
         return;
       }
       if (!asset.base64) {
-        Alert.alert('Error', 'Could not read image data.');
+        showAlert(lang === 'bn' ? 'ত্রুটি' : 'Error', 'Could not read image data.', 'error');
         return;
       }
       setEditClubLogo(`data:${mime};base64,${asset.base64}`);
     } catch (e: any) {
-      Alert.alert('Error', e?.message || 'Failed to pick image');
+      showAlert(lang === 'bn' ? 'ত্রুটি' : 'Error', e?.message || 'Failed to pick image', 'error');
     }
   };
 
   const handleSaveClubSettings = async () => {
     if (savingBrandingRef.current || savingBranding || activeRole !== 'OWNER') return;
     if (!activeRoom || !editClubName.trim() || !editClubAddress.trim() || !editClubPhone.trim()) {
-      Alert.alert(lang === 'bn' ? 'তথ্য দিন' : 'Required', lang === 'bn' ? 'ক্লাবের নাম, ঠিকানা ও ফোন দিন।' : 'Club name, address & phone required.');
+      showAlert(lang === 'bn' ? 'তথ্য দিন' : 'Required', lang === 'bn' ? 'ক্লাবের নাম, ঠিকানা ও ফোন দিন।' : 'Club name, address & phone required.', 'warning');
       return;
     }
     savingBrandingRef.current = true;
@@ -1500,7 +1509,7 @@ function MainApp({ onCheckUpdates }: { onCheckUpdates: () => void }) {
       setClubSettingsOpen(false);
       showToast(lang === 'bn' ? 'ক্লাবের তথ্য ও লোগো আপডেট হয়েছে!' : 'Club branding updated!', 'info');
     } catch (err: any) {
-      Alert.alert('Error', err.message);
+      showAlert(lang === 'bn' ? 'ত্রুটি' : 'Error', err.message, 'error');
     } finally {
       setSavingBranding(false);
       savingBrandingRef.current = false;
@@ -1981,6 +1990,7 @@ function MainApp({ onCheckUpdates }: { onCheckUpdates: () => void }) {
             }
           }}
         />
+        <PrettyAlertModal alert={alertState} onDismiss={hideAlert} colors={colors} lang={lang} />
       </SafeScreen>
     );
   }
@@ -2115,6 +2125,7 @@ function MainApp({ onCheckUpdates }: { onCheckUpdates: () => void }) {
               </View>
             </View>
           </Modal>
+          <PrettyAlertModal alert={alertState} onDismiss={hideAlert} colors={colors} lang={lang} />
       </SafeScreen>
     );
   }
@@ -3886,7 +3897,7 @@ function MainApp({ onCheckUpdates }: { onCheckUpdates: () => void }) {
                     <TouchableOpacity
                       disabled={regeneratingCode}
                       onPress={() => {
-                        Alert.alert(
+                        showAlert(
                           lang === 'bn' ? 'রুম আইডি পরিবর্তন করবেন?' : 'Regenerate Room ID?',
                           lang === 'bn'
                             ? 'নতুন কোড তৈরি করলে পূর্বের রুম আইডি তাৎক্ষণিকভাবে বাতিল হয়ে যাবে এবং কেউ পুরোনো কোড দিয়ে জয়েন করতে পারবে না।'
@@ -3907,20 +3918,22 @@ function MainApp({ onCheckUpdates }: { onCheckUpdates: () => void }) {
                                     prev ? { ...prev, join_code: res.newJoinCode } : prev
                                   );
                                   setShowRoomCode(true);
-                                  Alert.alert(
+                                  showAlert(
                                     lang === 'bn' ? 'সফল' : 'Success',
                                     lang === 'bn'
                                       ? 'নতুন রুম আইডি তৈরি হয়েছে এবং পুরোনো কোড বাতিল করা হয়েছে।'
-                                      : 'New Room ID generated and old code revoked.'
+                                      : 'New Room ID generated and old code revoked.',
+                                    'success'
                                   );
                                 } catch (err: any) {
-                                  Alert.alert('Error', err.message);
+                                  showAlert(lang === 'bn' ? 'ত্রুটি' : 'Error', err.message, 'error');
                                 } finally {
                                   setRegeneratingCode(false);
                                 }
                               },
                             },
-                          ]
+                          ],
+                          'warning'
                         );
                       }}
                       style={{
@@ -4785,12 +4798,13 @@ function MainApp({ onCheckUpdates }: { onCheckUpdates: () => void }) {
                               { method: 'POST' }
                             );
                             setGeneratedInviteCode(res.inviteCode);
-                            Alert.alert(
+                            showAlert(
                               lang === 'bn' ? 'পিন রিসেট সফল' : 'PIN Reset',
-                              lang === 'bn' ? 'নতুন ইনভাইট কোড উপরে দেখানো হয়েছে এবং পুরোনো সব সেশন বাতিল হয়েছে।' : 'New single-use code shown above and all old sessions revoked.'
+                              lang === 'bn' ? 'নতুন ইনভাইট কোড উপরে দেখানো হয়েছে এবং পুরোনো সব সেশন বাতিল হয়েছে।' : 'New single-use code shown above and all old sessions revoked.',
+                              'success'
                             );
                           } catch (err: any) {
-                            Alert.alert('Error', err.message);
+                            showAlert(lang === 'bn' ? 'ত্রুটি' : 'Error', err.message, 'error');
                           }
                         }}
                         style={[styles.retryPill, { backgroundColor: colors.gold }]}
@@ -5012,6 +5026,7 @@ function MainApp({ onCheckUpdates }: { onCheckUpdates: () => void }) {
             }
           }}
         />
+        <PrettyAlertModal alert={alertState} onDismiss={hideAlert} colors={colors} lang={lang} />
     </SafeScreen>
   );
 }

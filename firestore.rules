@@ -212,7 +212,8 @@ service cloud.firestore {
     }
 
     function isValidInviteForJoin(data) {
-      return data.invite_id is string &&
+      return 'invite_id' in data &&
+             data.invite_id is string &&
              data.invite_id.size() >= 1 &&
              data.invite_id.size() <= 128 &&
              exists(/databases/$(database)/documents/member_invites/$(data.invite_id)) &&
@@ -355,9 +356,20 @@ service cloud.firestore {
                           request.resource.data.role == 'VIEWER' &&
                           request.resource.data.status == 'PENDING')
                        );
-      allow update: if isOwner(resource.data.room_id) &&
+      allow update: if isSignedIn() &&
                        isValidMembership(request.resource.data, membershipId) &&
-                       areImmutableFieldsUnchanged(['room_id', 'user_id']);
+                       areImmutableFieldsUnchanged(['room_id', 'user_id']) &&
+                       (
+                         // Existing room OWNER updating member role/status
+                         isOwner(resource.data.room_id)
+                         ||
+                         // Signed-in user redeeming a valid ACTIVE invite for MANAGER or STAFF
+                         // (e.g., re-redeeming after SUSPENDED via reset-pin)
+                         (request.auth.uid == resource.data.user_id &&
+                          request.resource.data.role in ['MANAGER', 'STAFF'] &&
+                          request.resource.data.status == 'ACTIVE' &&
+                          isValidInviteForJoin(request.resource.data))
+                       );
       allow delete: if isOwner(resource.data.room_id);
     }
 

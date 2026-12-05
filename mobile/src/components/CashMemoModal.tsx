@@ -7,10 +7,10 @@ import {
   TouchableOpacity,
   Image,
   StyleSheet,
-  Alert,
   ActivityIndicator,
 } from 'react-native';
 import { SafeScreen } from './ScreenShell';
+import { PrettyAlertModal, usePrettyAlert } from './PrettyAlertModal';
 import { Ionicons } from '@expo/vector-icons';
 import * as Print from 'expo-print';
 import * as Sharing from 'expo-sharing';
@@ -60,6 +60,7 @@ export const CashMemoModal: React.FC<CashMemoModalProps> = ({
 }) => {
   const [printing, setPrinting] = useState(false);
   const paperRef = useRef<any>(null);
+  const { alertState, showAlert, hideAlert } = usePrettyAlert();
 
   if (!booking) return null;
 
@@ -233,7 +234,7 @@ export const CashMemoModal: React.FC<CashMemoModalProps> = ({
       await Print.printAsync({ html });
     } catch (e: any) {
       if (!String(e?.message || '').toLowerCase().includes('cancel')) {
-        Alert.alert('Print Error', e?.message || 'Could not print');
+        showAlert(lang === 'bn' ? 'প্রিন্ট ত্রুটি' : 'Print Error', e?.message || 'Could not print', 'error');
       }
     } finally {
       setPrinting(false);
@@ -251,7 +252,7 @@ export const CashMemoModal: React.FC<CashMemoModalProps> = ({
         await Print.printAsync({ html });
       }
     } catch (e: any) {
-      Alert.alert('PDF Error', e?.message || 'Could not generate PDF');
+      showAlert(lang === 'bn' ? 'পিডিএফ ত্রুটি' : 'PDF Error', e?.message || 'Could not generate PDF', 'error');
     } finally {
       setPrinting(false);
     }
@@ -440,6 +441,7 @@ export const CashMemoModal: React.FC<CashMemoModalProps> = ({
             </View>
           </View>
         </ScrollView>
+        <PrettyAlertModal alert={alertState} onDismiss={hideAlert} colors={colors} lang={lang} />
       </SafeScreen>
     </Modal>
   );

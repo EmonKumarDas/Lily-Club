@@ -8,7 +8,6 @@ import {
   TextInput,
   StyleSheet,
   ActivityIndicator,
-  Alert,
   Linking,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
@@ -17,6 +16,7 @@ import { AppColors } from '../theme';
 import { apiFetch } from '../api';
 import { formatDualDateFromYMD, formatTime12, formatCurrency } from '../dateUtils';
 import { CashMemoModal } from './CashMemoModal';
+import { PrettyAlertModal, usePrettyAlert } from './PrettyAlertModal';
 
 interface BookingDetailSheetProps {
   bookingId: string | null;
@@ -49,6 +49,7 @@ export const BookingDetailSheet: React.FC<BookingDetailSheetProps> = ({
   const [confirming, setConfirming] = useState(false);
   const [memoPayment, setMemoPayment] = useState<any | null>(null);
   const [memoVisible, setMemoVisible] = useState(false);
+  const { alertState, showAlert, hideAlert } = usePrettyAlert();
 
   const payLockRef = useRef(false);
   const statusLockRef = useRef(false);
@@ -69,7 +70,7 @@ export const BookingDetailSheet: React.FC<BookingDetailSheetProps> = ({
       setBooking(res.booking);
       setPayments(pRes.payments || []);
     } catch (err: any) {
-      Alert.alert('Error', err.message);
+      showAlert(lang === 'bn' ? 'ত্রুটি' : 'Error', err.message, 'error');
     } finally {
       setLoading(false);
     }
@@ -88,7 +89,7 @@ export const BookingDetailSheet: React.FC<BookingDetailSheetProps> = ({
     if (payLockRef.current || savingPay) return;
     const amt = parseFloat(payAmount);
     if (!amt || amt <= 0 || !booking || !room) {
-      Alert.alert(lang === 'bn' ? 'সঠিক পরিমাণ দিন' : 'Enter valid amount');
+      showAlert(lang === 'bn' ? 'সঠিক পরিমাণ দিন' : 'Enter valid amount', undefined, 'warning');
       return;
     }
     payLockRef.current = true;
@@ -107,7 +108,7 @@ export const BookingDetailSheet: React.FC<BookingDetailSheetProps> = ({
       await loadDetail();
       void onUpdated();
     } catch (err: any) {
-      Alert.alert('Payment Error', err.message);
+      showAlert(lang === 'bn' ? 'পেমেন্ট ব্যর্থ' : 'Payment Error', err.message, 'error');
     } finally {
       setSavingPay(false);
       payLockRef.current = false;
@@ -126,7 +127,7 @@ export const BookingDetailSheet: React.FC<BookingDetailSheetProps> = ({
       await loadDetail();
       void onUpdated();
     } catch (err: any) {
-      Alert.alert('Error', err.message);
+      showAlert(lang === 'bn' ? 'আপডেট ব্যর্থ' : 'Error', err.message, 'error');
     } finally {
       setConfirming(false);
       statusLockRef.current = false;
@@ -135,7 +136,7 @@ export const BookingDetailSheet: React.FC<BookingDetailSheetProps> = ({
 
   const handleCancelBooking = () => {
     if (statusLockRef.current || cancelling || confirming || !booking || !room) return;
-    Alert.alert(
+    showAlert(
       lang === 'bn' ? 'বুকিং বাতিল করবেন?' : 'Cancel Booking?',
       lang === 'bn'
         ? 'বুকিংটি বাতিল করলে এই তারিখের স্লটটি পুনরায় খালি হয়ে যাবে এবং অন্য কেউ বুক করতে পারবে।'
@@ -157,14 +158,15 @@ export const BookingDetailSheet: React.FC<BookingDetailSheetProps> = ({
               void onUpdated();
               onClose();
             } catch (err: any) {
-              Alert.alert(lang === 'bn' ? 'বাতিল হয়নি' : 'Cancel Failed', err.message);
+              showAlert(lang === 'bn' ? 'বাতিল হয়নি' : 'Cancel Failed', err.message, 'error');
             } finally {
               setCancelling(false);
               statusLockRef.current = false;
             }
           },
         },
-      ]
+      ],
+      'warning'
     );
   };
 
@@ -457,6 +459,7 @@ export const BookingDetailSheet: React.FC<BookingDetailSheetProps> = ({
           colors={colors}
           serverUrl={serverUrl}
         />
+        <PrettyAlertModal alert={alertState} onDismiss={hideAlert} colors={colors} lang={lang} />
       </SafeScreen>
     </Modal>
   );

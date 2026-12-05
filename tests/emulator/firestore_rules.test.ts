@@ -18,6 +18,8 @@ import {
   getDocs,
   query,
   where,
+  writeBatch,
+  runTransaction,
   serverTimestamp,
   Timestamp,
 } from 'firebase/firestore';
@@ -453,6 +455,441 @@ test('5. MANAGER vs OWNER boundaries & Cross-Room ID Tampering (Room B Owner -> 
       is_deleted: false,
       created_at: serverTimestamp(),
       updated_at: serverTimestamp(),
+    })
+  );
+});
+
+test('6. STAFF invite redemption: first-time create and re-redeem after SUSPENDED (reset-pin)', async () => {
+  const ownerADb = testEnv.authenticatedContext('uid_owner_a').firestore();
+  const staffDb = testEnv.authenticatedContext('uid_staff_a').firestore();
+  const viewerDb = testEnv.authenticatedContext('uid_viewer_a').firestore();
+  const newStaffDb = testEnv.authenticatedContext('uid_staff_new').firestore();
+  const suspendedDb = testEnv.authenticatedContext('uid_suspended').firestore();
+  const now = Date.now();
+
+  // Only OWNER can create/delete member_invites; STAFF and VIEWER are denied
+  await assertFails(
+    setDoc(doc(staffDb, 'member_invites', 'INV_STAFF_BLOCKED'), {
+      id: 'INV_STAFF_BLOCKED',
+      room_id: ROOM_A,
+      invite_code: 'INV_STAFF_BLOCKED',
+      role: 'STAFF',
+      status: 'ACTIVE',
+      created_by_user_id: 'uid_staff_a',
+      created_at: now,
+    })
+  );
+  await assertFails(
+    setDoc(doc(viewerDb, 'member_invites', 'INV_VIEWER_BLOCKED'), {
+      id: 'INV_VIEWER_BLOCKED',
+      room_id: ROOM_A,
+      invite_code: 'INV_VIEWER_BLOCKED',
+      role: 'STAFF',
+      status: 'ACTIVE',
+      created_by_user_id: 'uid_viewer_a',
+      created_at: now,
+    })
+  );
+
+  await assertSucceeds(
+    setDoc(doc(ownerADb, 'member_invites', 'INV_STAFF_CREATE'), {
+      id: 'INV_STAFF_CREATE',
+      room_id: ROOM_A,
+      invite_code: 'INV_STAFF_CREATE',
+      member_name: 'New Staff',
+      display_name: 'New Staff',
+      role: 'STAFF',
+      status: 'ACTIVE',
+      expires_at: now + 86_400_000,
+      created_by_user_id: 'uid_owner_a',
+      created_at: now,
+    })
+  );
+  await assertSucceeds(
+    setDoc(doc(ownerADb, 'member_invites', 'INV_STAFF_RESET'), {
+      id: 'INV_STAFF_RESET',
+      room_id: ROOM_A,
+      invite_code: 'INV_STAFF_RESET',
+      member_name: 'Suspended Staff',
+      display_name: 'Suspended Staff',
+      role: 'STAFF',
+      status: 'ACTIVE',
+      expires_at: now + 86_400_000,
+      created_by_user_id: 'uid_owner_a',
+      created_at: now,
+    })
+  );
+
+  await assertFails(deleteDoc(doc(staffDb, 'member_invites', 'INV_STAFF_CREATE')));
+  await assertFails(deleteDoc(doc(viewerDb, 'member_invites', 'INV_STAFF_CREATE')));
+
+  // 6a. First-time STAFF invite redemption (create memberships/{roomId}_{uid})
+  const createBatch = writeBatch(newStaffDb);
+  createBatch.set(
+    doc(newStaffDb, 'users', 'uid_staff_new'),
+    {
+      id: 'uid_staff_new',
+      email: 'newstaff.abcd2345@member.lilycc.app',
+      name: 'New Staff',
+      picture: null,
+      preferred_language: 'bn',
+      created_at: now,
+      updated_at: now,
+    },
+    { merge: true }
+  );
+  createBatch.set(doc(newStaffDb, 'memberships', `${ROOM_A}_uid_staff_new`), {
+    id: `${ROOM_A}_uid_staff_new`,
+    room_id: ROOM_A,
+    user_id: 'uid_staff_new',
+    user_name: 'New Staff',
+    role: 'STAFF',
+    status: 'ACTIVE',
+    invite_id: 'INV_STAFF_CREATE',
+    created_at: now,
+    updated_at: now,
+  });
+  createBatch.update(doc(newStaffDb, 'member_invites', 'INV_STAFF_CREATE'), {
+    status: 'USED',
+    used_by_user_id: 'uid_staff_new',
+    used_at: now,
+  });
+  await assertSucceeds(createBatch.commit());
+
+  // 6b. Re-redeem invite after SUSPENDED (update existing memberships/{roomId}_{uid} via reset-pin flow)
+  const reRedeemBatch = writeBatch(suspendedDb);
+  reRedeemBatch.set(
+    doc(suspendedDb, 'users', 'uid_suspended'),
+    {
+      id: 'uid_suspended',
+      email: 'suspended.abcd2345@member.lilycc.app',
+      name: 'Suspended Staff',
+      picture: null,
+      preferred_language: 'bn',
+      created_at: now,
+      updated_at: now,
+    },
+    { merge: true }
+  );
+  reRedeemBatch.set(doc(suspendedDb, 'memberships', `${ROOM_A}_uid_suspended`), {
+    id: `${ROOM_A}_uid_suspended`,
+    room_id: ROOM_A,
+    user_id: 'uid_suspended',
+    user_name: 'Suspended Staff',
+    role: 'STAFF',
+    status: 'ACTIVE',
+    invite_id: 'INV_STAFF_RESET',
+    created_at: now,
+    updated_at: now,
+  });
+  reRedeemBatch.update(doc(suspendedDb, 'member_invites', 'INV_STAFF_RESET'), {
+    status: 'USED',
+    used_by_user_id: 'uid_suspended',
+    used_at: now,
+  });
+  await assertSucceeds(reRedeemBatch.commit());
+
+  // 6c. Negative checks: cannot reuse USED invite, escalate role, or self-activate without invite
+  await assertFails(
+    setDoc(doc(suspendedDb, 'memberships', `${ROOM_A}_uid_suspended`), {
+      id: `${ROOM_A}_uid_suspended`,
+      room_id: ROOM_A,
+      user_id: 'uid_suspended',
+      user_name: 'Suspended Staff',
+      role: 'STAFF',
+      status: 'ACTIVE',
+      invite_id: 'INV_STAFF_RESET',
+      created_at: now,
+      updated_at: now,
+    })
+  );
+  await assertFails(
+    updateDoc(doc(staffDb, 'memberships', `${ROOM_A}_uid_staff_a`), {
+      role: 'OWNER',
+      updated_at: now,
+    })
+  );
+  await assertFails(
+    updateDoc(doc(viewerDb, 'memberships', `${ROOM_A}_uid_viewer_a`), {
+      role: 'MANAGER',
+      status: 'ACTIVE',
+      updated_at: now,
+    })
+  );
+  await assertFails(
+    updateDoc(doc(staffDb, 'memberships', `${ROOM_A}_uid_viewer_a`), {
+      role: 'STAFF',
+      updated_at: now,
+    })
+  );
+});
+
+test('7. STAFF atomic POST /bookings transaction writes & strict STAFF/VIEWER restrictions', async () => {
+  const staffDb = testEnv.authenticatedContext('uid_staff_a').firestore();
+  const viewerDb = testEnv.authenticatedContext('uid_viewer_a').firestore();
+  const now = Date.now();
+  const counterRef = doc(staffDb, 'booking_counters', `${ROOM_A}_2026`);
+
+  // 7a. First atomic booking transaction by STAFF (creates booking_counters + slot lock + booking + financials + payment + notification)
+  await assertSucceeds(
+    runTransaction(staffDb, async (tx) => {
+      const lockRef = doc(staffDb, 'booking_slot_locks', 'hall_a1_2026-12-20_DAY');
+      const lockSnap = await tx.get(lockRef);
+      const counterSnap = await tx.get(counterRef);
+      assert.equal(lockSnap.exists(), false);
+      const nextSeq = (counterSnap.exists() ? Number(counterSnap.data()?.last_seq || 0) : 0) + 1;
+
+      tx.set(counterRef, { room_id: ROOM_A, year: 2026, last_seq: nextSeq }, { merge: true });
+      tx.set(lockRef, {
+        id: 'hall_a1_2026-12-20_DAY',
+        room_id: ROOM_A,
+        hall_id: 'hall_a1',
+        event_date: '2026-12-20',
+        locked_slot: 'DAY',
+        booking_id: 'book_staff_tx1',
+      });
+      tx.set(doc(staffDb, 'bookings', 'book_staff_tx1'), {
+        id: 'book_staff_tx1',
+        room_id: ROOM_A,
+        booking_number: 'LCC-2026-0001',
+        customer_id: 'cust_a1',
+        customer_name: 'Rahim Uddin',
+        customer_phone: '01700000000',
+        customer_address: '',
+        hall_id: 'hall_a1',
+        hall_name: 'Shapla Hall',
+        event_type: 'WEDDING',
+        event_date: '2026-12-20',
+        slot: 'DAY',
+        start_time: '08:00',
+        end_time: '16:00',
+        guest_count: 250,
+        status: 'CONFIRMED',
+        notes: null,
+        is_deleted: false,
+        created_by_user_id: 'uid_staff_a',
+        created_by_name: 'Staff A',
+        created_at: now,
+        updated_at: now,
+      });
+      tx.set(doc(staffDb, 'booking_financials', 'book_staff_tx1'), {
+        booking_id: 'book_staff_tx1',
+        room_id: ROOM_A,
+        base_price: 35000,
+        hall_rent: 35000,
+        extra_services_amount: 0,
+        total_amount: 35000,
+        advance_amount: 10000,
+        due_amount: 25000,
+        updated_at: now,
+      });
+      tx.set(doc(staffDb, 'payments', 'pay_staff_tx1'), {
+        id: 'pay_staff_tx1',
+        room_id: ROOM_A,
+        booking_id: 'book_staff_tx1',
+        receipt_number: 'MR-2026-0001',
+        payment_type: 'ADVANCE',
+        amount: 10000,
+        payment_date: '2026-12-05',
+        method: 'CASH',
+        received_by_user_id: 'uid_staff_a',
+        received_by_name: 'Staff A',
+        is_reversed: false,
+        created_at: now,
+      });
+      tx.set(doc(staffDb, 'notifications', 'notif_staff_tx1'), {
+        id: 'notif_staff_tx1',
+        room_id: ROOM_A,
+        type: 'NEW_BOOKING',
+        booking_id: 'book_staff_tx1',
+        slot: 'DAY',
+        event_date: '2026-12-20',
+        title_bn: 'নতুন বুকিং (LCC-2026-0001)',
+        title_en: 'New Booking (LCC-2026-0001)',
+        message_bn: 'Rahim Uddin • 2026-12-20 (দিন)',
+        message_en: 'Rahim Uddin • 2026-12-20 (DAY)',
+        created_at: now,
+      });
+    })
+  );
+
+  // 7b. Second atomic booking transaction by STAFF ({ merge: true } update on existing booking_counters)
+  await assertSucceeds(
+    runTransaction(staffDb, async (tx) => {
+      const lockRef = doc(staffDb, 'booking_slot_locks', 'hall_a1_2026-12-21_NIGHT');
+      const lockSnap = await tx.get(lockRef);
+      const counterSnap = await tx.get(counterRef);
+      assert.equal(lockSnap.exists(), false);
+      assert.equal(counterSnap.exists(), true);
+      const nextSeq = Number(counterSnap.data()?.last_seq || 0) + 1;
+
+      tx.set(counterRef, { room_id: ROOM_A, year: 2026, last_seq: nextSeq }, { merge: true });
+      tx.set(lockRef, {
+        id: 'hall_a1_2026-12-21_NIGHT',
+        room_id: ROOM_A,
+        hall_id: 'hall_a1',
+        event_date: '2026-12-21',
+        locked_slot: 'NIGHT',
+        booking_id: 'book_staff_tx2',
+      });
+      tx.set(doc(staffDb, 'bookings', 'book_staff_tx2'), {
+        id: 'book_staff_tx2',
+        room_id: ROOM_A,
+        booking_number: 'LCC-2026-0002',
+        customer_id: 'cust_a1',
+        customer_name: 'Rahim Uddin',
+        customer_phone: '01700000000',
+        customer_address: '',
+        hall_id: 'hall_a1',
+        hall_name: 'Shapla Hall',
+        event_type: 'WEDDING',
+        event_date: '2026-12-21',
+        slot: 'NIGHT',
+        start_time: '18:00',
+        end_time: '00:00',
+        guest_count: 300,
+        status: 'CONFIRMED',
+        notes: null,
+        is_deleted: false,
+        created_by_user_id: 'uid_staff_a',
+        created_by_name: 'Staff A',
+        created_at: now,
+        updated_at: now,
+      });
+      tx.set(doc(staffDb, 'booking_financials', 'book_staff_tx2'), {
+        booking_id: 'book_staff_tx2',
+        room_id: ROOM_A,
+        base_price: 45000,
+        hall_rent: 45000,
+        extra_services_amount: 0,
+        total_amount: 45000,
+        advance_amount: 15000,
+        due_amount: 30000,
+        updated_at: now,
+      });
+      tx.set(doc(staffDb, 'payments', 'pay_staff_tx2'), {
+        id: 'pay_staff_tx2',
+        room_id: ROOM_A,
+        booking_id: 'book_staff_tx2',
+        receipt_number: 'MR-2026-0002',
+        payment_type: 'ADVANCE',
+        amount: 15000,
+        payment_date: '2026-12-05',
+        method: 'CASH',
+        received_by_user_id: 'uid_staff_a',
+        received_by_name: 'Staff A',
+        is_reversed: false,
+        created_at: now,
+      });
+      tx.set(doc(staffDb, 'notifications', 'notif_staff_tx2'), {
+        id: 'notif_staff_tx2',
+        room_id: ROOM_A,
+        type: 'NEW_BOOKING',
+        booking_id: 'book_staff_tx2',
+        slot: 'NIGHT',
+        event_date: '2026-12-21',
+        title_bn: 'নতুন বুকিং (LCC-2026-0002)',
+        title_en: 'New Booking (LCC-2026-0002)',
+        message_bn: 'Rahim Uddin • 2026-12-21 (রাত)',
+        message_en: 'Rahim Uddin • 2026-12-21 (NIGHT)',
+        created_at: now,
+      });
+    })
+  );
+
+  // 7c. STAFF remains strictly denied from reading/updating/deleting financials, payments, secrets, audit logs, and rooms updates
+  await assertFails(getDoc(doc(staffDb, 'booking_financials', 'book_staff_tx1')));
+  await assertFails(
+    getDocs(query(collection(staffDb, 'booking_financials'), where('room_id', '==', ROOM_A)))
+  );
+  await assertFails(
+    updateDoc(doc(staffDb, 'booking_financials', 'book_staff_tx1'), { due_amount: 0 })
+  );
+  await assertFails(deleteDoc(doc(staffDb, 'booking_financials', 'book_staff_tx1')));
+
+  await assertFails(getDoc(doc(staffDb, 'payments', 'pay_staff_tx1')));
+  await assertFails(
+    getDocs(query(collection(staffDb, 'payments'), where('room_id', '==', ROOM_A)))
+  );
+  await assertFails(updateDoc(doc(staffDb, 'payments', 'pay_staff_tx1'), { amount: 0 }));
+  await assertFails(deleteDoc(doc(staffDb, 'payments', 'pay_staff_tx1')));
+
+  await assertFails(getDoc(doc(staffDb, 'room_secrets', ROOM_A)));
+  await assertFails(getDoc(doc(staffDb, 'audit_logs', 'log_a1')));
+  await assertFails(updateDoc(doc(staffDb, 'rooms', ROOM_A), { name: 'Staff Hijack' }));
+
+  // 7d. VIEWER is strictly read-only and fails every booking transaction write (both individual & batch/tx)
+  await assertFails(
+    setDoc(
+      doc(viewerDb, 'booking_counters', `${ROOM_A}_2026`),
+      { room_id: ROOM_A, year: 2026, last_seq: 99 },
+      { merge: true }
+    )
+  );
+  await assertFails(
+    setDoc(doc(viewerDb, 'booking_slot_locks', 'hall_a1_2026-12-22_DAY'), {
+      id: 'hall_a1_2026-12-22_DAY',
+      room_id: ROOM_A,
+      hall_id: 'hall_a1',
+      event_date: '2026-12-22',
+      locked_slot: 'DAY',
+      booking_id: 'book_viewer_tx',
+    })
+  );
+  await assertFails(
+    setDoc(doc(viewerDb, 'bookings', 'book_viewer_tx'), {
+      id: 'book_viewer_tx',
+      room_id: ROOM_A,
+      hall_id: 'hall_a1',
+      event_date: '2026-12-22',
+      slot: 'DAY',
+      status: 'CONFIRMED',
+      created_at: now,
+      updated_at: now,
+    })
+  );
+  await assertFails(
+    setDoc(doc(viewerDb, 'booking_financials', 'book_viewer_tx'), {
+      booking_id: 'book_viewer_tx',
+      room_id: ROOM_A,
+      total_amount: 1000,
+      updated_at: now,
+    })
+  );
+  await assertFails(
+    setDoc(doc(viewerDb, 'payments', 'pay_viewer_tx'), {
+      id: 'pay_viewer_tx',
+      room_id: ROOM_A,
+      booking_id: 'book_viewer_tx',
+      amount: 500,
+      created_at: now,
+    })
+  );
+  await assertFails(
+    setDoc(doc(viewerDb, 'notifications', 'notif_viewer_tx'), {
+      id: 'notif_viewer_tx',
+      room_id: ROOM_A,
+      type: 'NEW_BOOKING',
+      created_at: now,
+    })
+  );
+  await assertFails(updateDoc(doc(viewerDb, 'bookings', 'book_a1'), { notes: 'Viewer edit' }));
+  await assertFails(deleteDoc(doc(viewerDb, 'bookings', 'book_a1')));
+  await assertFails(
+    runTransaction(viewerDb, async (tx) => {
+      tx.set(doc(viewerDb, 'booking_slot_locks', 'hall_a1_2026-12-22_DAY'), {
+        id: 'hall_a1_2026-12-22_DAY',
+        room_id: ROOM_A,
+        hall_id: 'hall_a1',
+        event_date: '2026-12-22',
+        locked_slot: 'DAY',
+        booking_id: 'book_viewer_tx',
+      });
+      tx.set(doc(viewerDb, 'bookings', 'book_viewer_tx'), {
+        id: 'book_viewer_tx',
+        room_id: ROOM_A,
+        status: 'CONFIRMED',
+      });
     })
   );
 });
