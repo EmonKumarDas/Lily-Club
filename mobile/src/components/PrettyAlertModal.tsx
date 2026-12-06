@@ -59,12 +59,32 @@ export function formatAlertMessage(rawMessage: string | undefined, lang: 'bn' | 
       ? 'এই কাজটি করার অনুমতি আপনার অ্যাকাউন্টে নেই। অনুগ্রহ করে অ্যাডমিন/মালিকের সাথে যোগাযোগ করুন।'
       : 'You do not have permission to perform this action. Please contact the room owner.';
   }
+  if (
+    lower.includes('auth/invalid-credential') ||
+    lower.includes('auth/wrong-password') ||
+    lower.includes('auth/user-not-found') ||
+    lower.includes('auth/invalid-email')
+  ) {
+    return lang === 'bn'
+      ? 'রুম আইডি, লগইন নাম অথবা পিন সঠিক নয় (অথবা অ্যাকাউন্টটি মুছে ফেলা হয়েছে)। অনুগ্রহ করে মিলিয়ে আবার চেষ্টা করুন।'
+      : 'Invalid Room ID, Login Name, or PIN (or account removed). Please verify and try again.';
+  }
+  if (lower.includes('auth/user-disabled')) {
+    return lang === 'bn'
+      ? 'আপনার অ্যাকাউন্ট নিষ্ক্রিয় করা হয়েছে। অনুগ্রহ করে মালিকের সাথে যোগাযোগ করুন।'
+      : 'Your account has been disabled. Please contact the room owner.';
+  }
+  if (lower.includes('auth/too-many-requests')) {
+    return lang === 'bn'
+      ? 'অনেকবার ভুল চেষ্টার কারণে সাময়িকভাবে ব্লক করা হয়েছে। কিছুক্ষণ পর আবার চেষ্টা করুন।'
+      : 'Too many failed attempts. Please wait a moment and try again.';
+  }
   if (lower.includes('network-request-failed') || lower.includes('failed to fetch')) {
     return lang === 'bn'
       ? 'ইন্টারনেট সংযোগ পাওয়া যাচ্ছে না। অনুগ্রহ করে নেটওয়ার্ক চেক করে আবার চেষ্টা করুন।'
       : 'Network connection error. Please check your internet and try again.';
   }
-  return trimmed;
+  return trimmed.replace(/^Firebase:\s*Error\s*\(([^)]+)\)\.?\s*$/i, '$1');
 }
 
 export function inferAlertTone(
@@ -283,7 +303,21 @@ export const ModernToastBanner: React.FC<ModernToastProps> = ({
   if (!visible) return null;
 
   const toneConfig = getToneConfig(tone, colors);
-  const surfaceBg = colors.mode === 'dark' ? '#13141A' : '#FFFFFF';
+  const surfaceBg = colors.mode === 'dark' ? '#181822' : '#0F172A';
+  const toastBorder =
+    tone === 'error'
+      ? 'rgba(248, 113, 113, 0.35)'
+      : tone === 'warning'
+      ? 'rgba(251, 191, 36, 0.35)'
+      : 'rgba(52, 211, 153, 0.32)';
+  const iconGlowBg =
+    tone === 'error'
+      ? 'rgba(248, 113, 113, 0.16)'
+      : tone === 'warning'
+      ? 'rgba(251, 191, 36, 0.16)'
+      : 'rgba(52, 211, 153, 0.16)';
+  const iconColor =
+    tone === 'error' ? '#F87171' : tone === 'warning' ? '#FBBF24' : '#34D399';
   const defaultTop =
     topOffset ??
     (Platform.OS === 'ios' ? 54 : Math.max((StatusBar.currentHeight || 24) + 10, 34));
@@ -304,30 +338,28 @@ export const ModernToastBanner: React.FC<ModernToastProps> = ({
           styles.toastCard,
           {
             backgroundColor: surfaceBg,
-            borderColor: toneConfig.border,
-            shadowColor: colors.mode === 'dark' ? '#000000' : '#0F172A',
+            borderColor: toastBorder,
+            shadowColor: '#000000',
             opacity,
             transform: [{ translateY }, { scale }],
           },
         ]}
       >
         <View style={styles.toastRow}>
-          <View style={[styles.toastAccentBar, { backgroundColor: toneConfig.accent }]} />
-
-          <View style={[styles.toastIconWrap, { backgroundColor: toneConfig.softBg, borderColor: toneConfig.ring }]}>
-            <Ionicons name={toneConfig.icon} size={20} color={toneConfig.accent} />
+          <View style={[styles.toastIconWrap, { backgroundColor: iconGlowBg, borderColor: toastBorder }]}>
+            <Ionicons name={toneConfig.icon} size={20} color={iconColor} />
           </View>
 
           <View style={styles.toastTextWrap}>
             <Text
-              style={[styles.toastTitle, { color: colors.text }]}
+              style={[styles.toastTitle, { color: '#FFFFFF' }]}
               numberOfLines={message ? 2 : 3}
             >
               {title}
             </Text>
             {message ? (
               <Text
-                style={[styles.toastMessage, { color: colors.textMuted }]}
+                style={[styles.toastMessage, { color: '#CBD5E1' }]}
                 numberOfLines={4}
               >
                 {message}
@@ -339,18 +371,18 @@ export const ModernToastBanner: React.FC<ModernToastProps> = ({
             onPress={dismissSmooth}
             hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
             activeOpacity={0.75}
-            style={[styles.toastCloseBtn, { backgroundColor: colors.cardAlt }]}
+            style={[styles.toastCloseBtn, { backgroundColor: 'rgba(255,255,255,0.10)' }]}
           >
-            <Ionicons name="close" size={15} color={colors.textMuted} />
+            <Ionicons name="close" size={15} color="#CBD5E1" />
           </TouchableOpacity>
         </View>
 
-        <View style={[styles.toastProgressTrack, { backgroundColor: `${toneConfig.accent}18` }]}>
+        <View style={[styles.toastProgressTrack, { backgroundColor: 'rgba(255,255,255,0.08)' }]}>
           <Animated.View
             style={[
               styles.toastProgressFill,
               {
-                backgroundColor: toneConfig.accent,
+                backgroundColor: iconColor,
                 width: progressWidth,
               },
             ]}
@@ -544,26 +576,20 @@ const styles = StyleSheet.create({
   toastCard: {
     width: '100%',
     maxWidth: 440,
-    borderRadius: 18,
+    borderRadius: 20,
     borderWidth: 1,
     overflow: 'hidden',
-    elevation: 14,
-    shadowOffset: { width: 0, height: 8 },
-    shadowOpacity: 0.16,
-    shadowRadius: 18,
+    elevation: 18,
+    shadowOffset: { width: 0, height: 10 },
+    shadowOpacity: 0.28,
+    shadowRadius: 22,
   },
   toastRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingVertical: 12,
-    paddingRight: 12,
-    paddingLeft: 10,
-    gap: 11,
-  },
-  toastAccentBar: {
-    width: 3.5,
-    alignSelf: 'stretch',
-    borderRadius: 4,
+    paddingVertical: 13,
+    paddingHorizontal: 14,
+    gap: 12,
   },
   toastIconWrap: {
     width: 38,

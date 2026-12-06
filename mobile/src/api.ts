@@ -1,13 +1,19 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { firebaseApiDispatch } from './firebaseBackend';
+import {
+  firebaseApiDispatch,
+  forceLocalFirebaseLogout,
+  isAuthRevokedError,
+  isPermissionDeniedError,
+  verifySessionIntegrity,
+} from './firebaseBackend';
 
 export const DEFAULT_SERVER_URL = 'firebase://lily-4149d';
 const KEY_SERVER_URL = 'lily_mobile_server_url';
 const KEY_AUTH_TOKEN = 'lily_mobile_auth_token';
 export const CLIENT_APP_VERSION = '1.0.0';
 
-let onUnauthorizedHandler: (() => void) | null = null;
-export function setOnUnauthorizedHandler(handler: (() => void) | null): void {
+let onUnauthorizedHandler: ((reason?: string) => void) | null = null;
+export function setOnUnauthorizedHandler(handler: ((reason?: string) => void) | null): void {
   onUnauthorizedHandler = handler;
 }
 
@@ -70,10 +76,22 @@ export async function apiFetch<T = any>(
     return await firebaseApiDispatch<T>(endpoint, options);
   } catch (err: any) {
     if (err instanceof ApiError) throw err;
-    const status = Number(err?.status || (err?.code === 'auth/user-disabled' ? 401 : 400));
-    if (status === 401 && endpoint !== '/api/auth/me') {
+    let status = Number(err?.status || (isAuthRevokedError(err) ? 401 : 400));
+    let reason: string | undefined;
+
+    if (status !== 401 && isPermissionDeniedError(err)) {
+      const check = await verifySessionIntegrity({ requireExistingUserDoc: true });
+      if (!check.valid) {
+        status = 401;
+        reason = check.reason;
+      }
+    } else if (status === 401) {
+      await forceLocalFirebaseLogout();
+    }
+
+    if (status === 401) {
       await setAuthToken(null);
-      onUnauthorizedHandler?.();
+      onUnauthorizedHandler?.(reason);
     }
     throw new ApiError(err?.message || 'Firebase request failed', {
       status,

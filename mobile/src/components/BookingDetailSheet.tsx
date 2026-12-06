@@ -70,6 +70,7 @@ export const BookingDetailSheet: React.FC<BookingDetailSheetProps> = ({
       setBooking(res.booking);
       setPayments(pRes.payments || []);
     } catch (err: any) {
+      if (err?.status === 401) return;
       showAlert(lang === 'bn' ? 'ত্রুটি' : 'Error', err.message, 'error');
     } finally {
       setLoading(false);
@@ -108,6 +109,7 @@ export const BookingDetailSheet: React.FC<BookingDetailSheetProps> = ({
       await loadDetail();
       void onUpdated();
     } catch (err: any) {
+      if (err?.status === 401) return;
       showAlert(lang === 'bn' ? 'পেমেন্ট ব্যর্থ' : 'Payment Error', err.message, 'error');
     } finally {
       setSavingPay(false);
@@ -127,6 +129,7 @@ export const BookingDetailSheet: React.FC<BookingDetailSheetProps> = ({
       await loadDetail();
       void onUpdated();
     } catch (err: any) {
+      if (err?.status === 401) return;
       showAlert(lang === 'bn' ? 'আপডেট ব্যর্থ' : 'Error', err.message, 'error');
     } finally {
       setConfirming(false);
@@ -158,6 +161,7 @@ export const BookingDetailSheet: React.FC<BookingDetailSheetProps> = ({
               void onUpdated();
               onClose();
             } catch (err: any) {
+              if (err?.status === 401) return;
               showAlert(lang === 'bn' ? 'বাতিল হয়নি' : 'Cancel Failed', err.message, 'error');
             } finally {
               setCancelling(false);

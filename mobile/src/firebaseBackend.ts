@@ -22,6 +22,143 @@ import { firestore, firebaseAuth } from './firebase';
 import { getTodayDhakaYMD } from './dateUtils';
 
 const KEY_ACTIVE_ROOM = 'lily_firebase_active_room_id';
+const KEY_CACHED_SESSION = 'lily_cached_session_v2';
+
+export function isAuthRevokedError(err: any): boolean {
+  const code = String(err?.code || '').toLowerCase();
+  const msg = String(err?.message || '').toLowerCase();
+  return (
+    code === 'auth/user-disabled' ||
+    code === 'auth/user-not-found' ||
+    code === 'auth/user-token-expired' ||
+    code === 'auth/invalid-user-token' ||
+    code === 'auth/id-token-revoked' ||
+    code === 'auth/id-token-expired' ||
+    code === 'auth/user-mismatch' ||
+    msg.includes('user_disabled') ||
+    msg.includes('user-disabled') ||
+    msg.includes('user_not_found') ||
+    msg.includes('user-not-found') ||
+    msg.includes('invalid_id_token') ||
+    msg.includes('token_expired') ||
+    msg.includes('token-expired') ||
+    msg.includes('id-token-revoked') ||
+    msg.includes('account has been disabled')
+  );
+}
+
+export function isPermissionDeniedError(err: any): boolean {
+  const code = String(err?.code || '').toLowerCase();
+  const msg = String(err?.message || '').toLowerCase();
+  return (
+    code === 'permission-denied' ||
+    code.endsWith('/permission-denied') ||
+    msg.includes('missing or insufficient permissions') ||
+    msg.includes('permission-denied')
+  );
+}
+
+export async function forceLocalFirebaseLogout(): Promise<void> {
+  invalidateAllBackendCaches();
+  try {
+    const keys = await AsyncStorage.getAllKeys();
+    const toRemove = keys.filter(
+      (k) =>
+        k === KEY_ACTIVE_ROOM ||
+        k === KEY_CACHED_SESSION ||
+        k.startsWith('lily_cached_room_v2_')
+    );
+    if (toRemove.length > 0) {
+      await AsyncStorage.multiRemove(toRemove);
+    }
+  } catch {
+    // Ignore storage cleanup failures
+  }
+  await signOut(firebaseAuth).catch(() => {});
+}
+
+export async function verifySessionIntegrity(opts?: {
+  activeRoomId?: string | null;
+  requireExistingUserDoc?: boolean;
+}): Promise<{
+  valid: boolean;
+  reason?: 'AUTH_REVOKED' | 'USER_DELETED' | 'MEMBERSHIP_REVOKED';
+}> {
+  try {
+    await Promise.race([
+      firebaseAuth.authStateReady(),
+      new Promise((resolve) => setTimeout(resolve, 10000)),
+    ]);
+  } catch {
+    return { valid: true };
+  }
+  const fbUser = firebaseAuth.currentUser;
+  if (!fbUser) {
+    return { valid: false, reason: 'AUTH_REVOKED' };
+  }
+
+  try {
+    await fbUser.reload();
+    await fbUser.getIdToken(true);
+  } catch (err: any) {
+    if (isAuthRevokedError(err)) {
+      await forceLocalFirebaseLogout();
+      return { valid: false, reason: 'AUTH_REVOKED' };
+    }
+    const msg = String(err?.message || '').toLowerCase();
+    const code = String(err?.code || '').toLowerCase();
+    if (
+      code === 'auth/network-request-failed' ||
+      code === 'unavailable' ||
+      msg.includes('network') ||
+      msg.includes('failed to fetch')
+    ) {
+      return { valid: true };
+    }
+  }
+
+  try {
+    const [cachedSession, savedRoomId] = await Promise.all([
+      AsyncStorage.getItem(KEY_CACHED_SESSION),
+      AsyncStorage.getItem(KEY_ACTIVE_ROOM),
+    ]);
+    const hadSession = Boolean(cachedSession || savedRoomId || opts?.requireExistingUserDoc);
+    const uSnap = await getDoc(doc(firestore, 'users', fbUser.uid));
+    if (!uSnap.exists() && hadSession) {
+      await forceLocalFirebaseLogout();
+      return { valid: false, reason: 'USER_DELETED' };
+    }
+
+    const checkRoomId = opts?.activeRoomId || savedRoomId;
+    if (checkRoomId) {
+      const mSnap = await getDoc(doc(firestore, 'memberships', `${checkRoomId}_${fbUser.uid}`));
+      if (!mSnap.exists() || mSnap.data()?.status !== 'ACTIVE') {
+        await forceLocalFirebaseLogout();
+        return { valid: false, reason: 'MEMBERSHIP_REVOKED' };
+      }
+    } else if (fbUser.email?.endsWith('@member.lilycc.app')) {
+      const mQ = await getDocs(
+        query(collection(firestore, 'memberships'), where('user_id', '==', fbUser.uid))
+      );
+      let hasActive = false;
+      mQ.forEach((d) => {
+        if (d.data()?.status === 'ACTIVE') hasActive = true;
+      });
+      if (!hasActive) {
+        await forceLocalFirebaseLogout();
+        return { valid: false, reason: 'MEMBERSHIP_REVOKED' };
+      }
+    }
+  } catch (err: any) {
+    if (isAuthRevokedError(err) || isPermissionDeniedError(err)) {
+      await forceLocalFirebaseLogout();
+      return { valid: false, reason: 'AUTH_REVOKED' };
+    }
+    return { valid: true };
+  }
+
+  return { valid: true };
+}
 
 function randomId(): string {
   const s4 = () => Math.floor((1 + Math.random()) * 0x10000).toString(16).slice(1);
@@ -158,7 +295,7 @@ async function requireCurrentUser() {
     throw err;
   }
   const now = Date.now();
-  if (userProfileCache && userProfileCache.uid === u.uid && now - userProfileCache.ts < 120_000) {
+  if (userProfileCache && userProfileCache.uid === u.uid && now - userProfileCache.ts < 15_000) {
     return userProfileCache.promise;
   }
   const promise = (async () => {
@@ -166,6 +303,17 @@ async function requireCurrentUser() {
     const snap = await getDoc(userRef);
     if (snap.exists()) {
       return { ...snap.data(), id: u.uid } as any;
+    }
+    const isMemberAccount = String(u.email || '').toLowerCase().endsWith('@member.lilycc.app');
+    const [cachedSession, savedRoomId] = await Promise.all([
+      AsyncStorage.getItem(KEY_CACHED_SESSION).catch(() => null),
+      AsyncStorage.getItem(KEY_ACTIVE_ROOM).catch(() => null),
+    ]);
+    if (isMemberAccount || cachedSession || savedRoomId) {
+      await forceLocalFirebaseLogout();
+      const err: any = new Error('আপনার অ্যাকাউন্ট মুছে ফেলা হয়েছে বা অনুমতি বাতিল করা হয়েছে।');
+      err.status = 401;
+      throw err;
     }
     const tsNow = Date.now();
     const profile = {
@@ -191,7 +339,7 @@ async function getMemberRole(roomId: string, uid: string): Promise<string | null
   const key = `${roomId}_${uid}`;
   const now = Date.now();
   const cached = memberRoleCache.get(key);
-  if (cached && now - cached.ts < 120_000) {
+  if (cached && now - cached.ts < 15_000) {
     return cached.role;
   }
   const snap = await getDoc(doc(firestore, 'memberships', key));
@@ -487,9 +635,20 @@ export async function firebaseApiDispatch<T = any>(
     const cred = await signInWithEmailAndPassword(firebaseAuth, syntheticEmail, syntheticPass);
     invalidateAllBackendCaches();
     const lookupSnap = await getDoc(doc(firestore, 'room_join_lookup', joinCode));
-    if (lookupSnap.exists()) {
-      await AsyncStorage.setItem(KEY_ACTIVE_ROOM, String(lookupSnap.data().room_id));
+    if (!lookupSnap.exists()) {
+      await forceLocalFirebaseLogout();
+      throw new Error('রুম আইডি সঠিক নয় বা রুমটি মুছে ফেলা হয়েছে।');
     }
+    const roomId = String(lookupSnap.data().room_id);
+    const [uSnap, memSnap] = await Promise.all([
+      getDoc(doc(firestore, 'users', cred.user.uid)),
+      getDoc(doc(firestore, 'memberships', `${roomId}_${cred.user.uid}`)),
+    ]);
+    if (!uSnap.exists() || !memSnap.exists() || memSnap.data()?.status !== 'ACTIVE') {
+      await forceLocalFirebaseLogout();
+      throw new Error('আপনার অ্যাকাউন্ট বা রুমের অনুমতি বাতিল করা হয়েছে। মালিকের সাথে যোগাযোগ করুন।');
+    }
+    await AsyncStorage.setItem(KEY_ACTIVE_ROOM, roomId);
     return { success: true, token: cred.user.uid } as T;
   }
 
@@ -553,6 +712,16 @@ export async function firebaseApiDispatch<T = any>(
     const activeMember = activeRoom
       ? memberships.find((m) => m.room_id === activeRoom.id) || null
       : null;
+
+    if (!activeRoom) {
+      const isMemberAccount = String(user.email || '').endsWith('@member.lilycc.app');
+      if (isMemberAccount || savedRoomId) {
+        await forceLocalFirebaseLogout();
+        const err: any = new Error('আপনার রুমের অনুমতি বাতিল বা মুছে ফেলা হয়েছে।');
+        err.status = 401;
+        throw err;
+      }
+    }
 
     if (activeRoom) {
       await AsyncStorage.setItem(KEY_ACTIVE_ROOM, activeRoom.id);

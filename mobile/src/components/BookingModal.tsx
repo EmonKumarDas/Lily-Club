@@ -165,6 +165,7 @@ export const BookingModal: React.FC<BookingModalProps> = ({
       onClose();
       void onCreated();
     } catch (err: any) {
+      if (err?.status === 401) return;
       showAlert(lang === 'bn' ? 'বুকিং হয়নি' : 'Booking Failed', err.message, 'error');
     } finally {
       setSaving(false);

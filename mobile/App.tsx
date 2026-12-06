@@ -30,7 +30,7 @@ import * as Notifications from 'expo-notifications';
 import * as WebBrowser from 'expo-web-browser';
 import { useVideoPlayer, VideoView } from 'expo-video';
 import { GoogleSignin } from '@react-native-google-signin/google-signin';
-import { GoogleAuthProvider, signInWithCredential } from 'firebase/auth';
+import { GoogleAuthProvider, signInWithCredential, signOut } from 'firebase/auth';
 import { doc, getDoc } from 'firebase/firestore/lite';
 import NetInfo from '@react-native-community/netinfo';
 import { Ionicons } from '@expo/vector-icons';
@@ -48,6 +48,7 @@ import {
   CLIENT_APP_VERSION,
   setOnUnauthorizedHandler,
 } from './src/api';
+import { verifySessionIntegrity } from './src/firebaseBackend';
 import {
   formatDualDateFromYMD,
   formatTime12,
@@ -673,20 +674,20 @@ function MainApp({ onCheckUpdates }: { onCheckUpdates: () => void }) {
 
       setFirebaseReady(true);
 
-      // Verify in background (non-blocking) whether user was disabled/deleted in Firebase Auth
-      void fbUser.reload().catch((reloadErr: any) => {
-        if (
-          reloadErr?.code === 'auth/user-disabled' ||
-          reloadErr?.code === 'auth/user-not-found' ||
-          reloadErr?.code === 'auth/user-token-expired'
-        ) {
-          setFirebaseReady(false);
-          void AsyncStorage.removeItem('lily_cached_session_v2').catch(() => {});
-          void setAuthToken(null);
-          setUser(null);
-          setActiveRoom(null);
-        }
+      const integrity = await verifySessionIntegrity({
+        requireExistingUserDoc: restoredFromCache,
       });
+      if (!integrity.valid) {
+        setFirebaseReady(false);
+        await GoogleSignin.signOut().catch(() => {});
+        await setAuthToken(null);
+        clearRoomMemory();
+        setRooms([]);
+        setLastActiveRoom(null);
+        setUser(null);
+        setActiveRoom(null);
+        return;
+      }
       await setAuthToken(fbUser.uid);
 
       const me = await Promise.race([
@@ -722,8 +723,13 @@ function MainApp({ onCheckUpdates }: { onCheckUpdates: () => void }) {
     } catch (err: any) {
       if (err?.status === 401) {
         setFirebaseReady(false);
+        await GoogleSignin.signOut().catch(() => {});
+        await signOut(firebaseAuth).catch(() => {});
         await AsyncStorage.removeItem('lily_cached_session_v2').catch(() => {});
         await setAuthToken(null);
+        clearRoomMemory();
+        setRooms([]);
+        setLastActiveRoom(null);
         setUser(null);
         setActiveRoom(null);
       } else if (!restoredFromCache) {
@@ -944,6 +950,7 @@ function MainApp({ onCheckUpdates }: { onCheckUpdates: () => void }) {
       setCustHistoryData(res.customer || c);
       setCustHistoryBookings(res.bookings || []);
     } catch (err: any) {
+      if (err?.status === 401) return;
       showAlert(lang === 'bn' ? 'ত্রুটি' : 'Error', err.message, 'error');
     } finally {
       setCustHistoryLoading(false);
@@ -975,6 +982,7 @@ function MainApp({ onCheckUpdates }: { onCheckUpdates: () => void }) {
       showToast(lang === 'bn' ? 'খরচ সংরক্ষণ করা হয়েছে!' : 'Expense saved!', 'success');
       void Promise.all([loadRoomData(), loadPeriodFinancials()]);
     } catch (err: any) {
+      if (err?.status === 401) return;
       showAlert(lang === 'bn' ? 'ত্রুটি' : 'Error', err.message, 'error');
     } finally {
       setSavingExpense(false);
@@ -1165,6 +1173,7 @@ function MainApp({ onCheckUpdates }: { onCheckUpdates: () => void }) {
       const invRes = await apiFetch<{ invites: any[] }>(`/api/rooms/${activeRoom.id}/invites`);
       setInvitesList(invRes.invites || []);
     } catch (err: any) {
+      if (err?.status === 401) return;
       showAlert(lang === 'bn' ? 'ত্রুটি' : 'Error', err.message, 'error');
     } finally {
       setCreatingInvite(false);
@@ -1186,23 +1195,81 @@ function MainApp({ onCheckUpdates }: { onCheckUpdates: () => void }) {
     setCalBookings([]);
   }, []);
 
-  // Automatically redirect to Login screen if any API call returns 401 (expired/revoked session)
-  useEffect(() => {
-    setOnUnauthorizedHandler(() => {
+  // Automatically redirect to Login screen if any API call returns 401 (expired/revoked/deleted session)
+  const performForcedLogout = useCallback(
+    async (reason?: string) => {
+      setFirebaseReady(false);
       clearRoomMemory();
       setRooms([]);
       setLastActiveRoom(null);
       setUser(null);
       setActiveRoom(null);
-      showToast(
-        lang === 'bn'
-          ? 'সেশনের মেয়াদ শেষ হয়েছে, অনুগ্রহ করে আবার লগইন করুন।'
-          : 'Session expired. Please sign in again.',
-        'error'
-      );
+      setCreateRoomOpen(false);
+      setProfileModalOpen(false);
+      setTeamAccessModalOpen(false);
+      setClubSettingsOpen(false);
+      setNewBookingOpen(false);
+      setDetailBookingId(null);
+      setAddCustOpen(false);
+      setAddExpenseOpen(false);
+      setNotificationsOpen(false);
+      hideAlert();
+      const msgBn =
+        reason === 'MEMBERSHIP_REVOKED'
+          ? 'আপনার রুমের অনুমতি বাতিল বা মুছে ফেলা হয়েছে। অনুগ্রহ করে আবার লগইন করুন।'
+          : reason === 'USER_DELETED'
+          ? 'আপনার অ্যাকাউন্ট ডাটাবেস থেকে মুছে ফেলা হয়েছে। অনুগ্রহ করে আবার লগইন করুন।'
+          : 'আপনার অ্যাকাউন্ট নিষ্ক্রিয় বা বাতিল করা হয়েছে। অনুগ্রহ করে আবার লগইন করুন।';
+      const msgEn =
+        reason === 'MEMBERSHIP_REVOKED'
+          ? 'Your room access was revoked or removed. Please sign in again.'
+          : reason === 'USER_DELETED'
+          ? 'Your account record was deleted. Please sign in again.'
+          : 'Your account was disabled, deleted, or session expired. Please sign in again.';
+      showToast(lang === 'bn' ? msgBn : msgEn, 'error');
+      await GoogleSignin.signOut().catch(() => {});
+      await signOut(firebaseAuth).catch(() => {});
+      await setAuthToken(null);
+      await clearAllMobileCachedData().catch(() => {});
+    },
+    [clearRoomMemory, hideAlert, lang, showToast]
+  );
+
+  useEffect(() => {
+    setOnUnauthorizedHandler((reason) => {
+      void performForcedLogout(reason);
     });
     return () => setOnUnauthorizedHandler(null);
-  }, [clearRoomMemory, lang, showToast]);
+  }, [performForcedLogout]);
+
+  // Continuously verify user & membership integrity on foreground resume and periodically while online
+  useEffect(() => {
+    if (!user || !firebaseReady || isOffline) return;
+    let cancelled = false;
+    const runCheck = async () => {
+      if (cancelled) return;
+      const res = await verifySessionIntegrity({
+        activeRoomId: activeRoom?.id || null,
+        requireExistingUserDoc: true,
+      });
+      if (!cancelled && !res.valid) {
+        await performForcedLogout(res.reason);
+      }
+    };
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state === 'active') {
+        void runCheck();
+      }
+    });
+    const timer = setInterval(() => {
+      void runCheck();
+    }, 10000);
+    return () => {
+      cancelled = true;
+      sub.remove();
+      clearInterval(timer);
+    };
+  }, [user, firebaseReady, isOffline, activeRoom?.id, performForcedLogout]);
 
   // Prevent Android Back button from returning to Login screen while signed in
   useEffect(() => {
@@ -1264,6 +1331,7 @@ function MainApp({ onCheckUpdates }: { onCheckUpdates: () => void }) {
       await loadSession();
       setActiveTab('home');
     } catch (err: any) {
+      if (err?.status === 401) return;
       showAlert(lang === 'bn' ? 'ত্রুটি' : 'Error', err.message, 'error');
     } finally {
       actionLockRef.current = false;
@@ -1287,6 +1355,7 @@ function MainApp({ onCheckUpdates }: { onCheckUpdates: () => void }) {
       await handleSwitchRoom(res.room.id);
       showToast(lang === 'bn' ? 'নতুন রুম তৈরি হয়েছে!' : 'Room created!', 'success');
     } catch (err: any) {
+      if (err?.status === 401) return;
       showAlert(lang === 'bn' ? 'ত্রুটি' : 'Error', err.message, 'error');
     } finally {
       setSavingRoom(false);
@@ -1307,6 +1376,7 @@ function MainApp({ onCheckUpdates }: { onCheckUpdates: () => void }) {
       showAlert(lang === 'bn' ? 'সফল' : 'Submitted', res.messageBn || res.messageEn || 'Joined', 'success');
       await loadSession();
     } catch (err: any) {
+      if (err?.status === 401) return;
       showAlert(lang === 'bn' ? 'ত্রুটি' : 'Error', err.message, 'error');
     } finally {
       setSavingRoom(false);
@@ -1338,6 +1408,7 @@ function MainApp({ onCheckUpdates }: { onCheckUpdates: () => void }) {
       showToast(lang === 'bn' ? 'গ্রাহক যুক্ত করা হয়েছে!' : 'Customer added!', 'success');
       void loadRoomData();
     } catch (err: any) {
+      if (err?.status === 401) return;
       showAlert(lang === 'bn' ? 'ত্রুটি' : 'Error', err.message, 'error');
     } finally {
       setSavingCustomer(false);
@@ -1406,6 +1477,7 @@ function MainApp({ onCheckUpdates }: { onCheckUpdates: () => void }) {
       setProfileModalOpen(false);
       showToast(lang === 'bn' ? 'আপনার প্রোফাইল আপডেট হয়েছে!' : 'Profile updated!', 'success');
     } catch (err: any) {
+      if (err?.status === 401) return;
       showAlert(lang === 'bn' ? 'ত্রুটি' : 'Error', err.message, 'error');
     } finally {
       setSavingProfile(false);
@@ -1507,6 +1579,7 @@ function MainApp({ onCheckUpdates }: { onCheckUpdates: () => void }) {
       setClubSettingsOpen(false);
       showToast(lang === 'bn' ? 'ক্লাবের তথ্য ও লোগো আপডেট হয়েছে!' : 'Club branding updated!', 'success');
     } catch (err: any) {
+      if (err?.status === 401) return;
       showAlert(lang === 'bn' ? 'ত্রুটি' : 'Error', err.message, 'error');
     } finally {
       setSavingBranding(false);
@@ -2096,36 +2169,57 @@ function MainApp({ onCheckUpdates }: { onCheckUpdates: () => void }) {
           <Modal visible={createRoomOpen} transparent animationType="fade" onRequestClose={() => setCreateRoomOpen(false)}>
             <View style={styles.modalBackdrop}>
               <View style={[styles.modalBox, { backgroundColor: colors.card, borderColor: colors.border }]}>
-                <Text style={[styles.secHeading, { color: colors.text }]}>
-                  {lang === 'bn' ? 'নতুন রুম তৈরি' : 'Create Room'}
-                </Text>
+                <View style={styles.modalHeaderRow}>
+                  <View style={[styles.modalHeaderIcon, { backgroundColor: colors.primarySoft }]}>
+                    <Ionicons name="business-outline" size={20} color={colors.primary} />
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={[styles.modalHeaderTitle, { color: colors.text }]}>
+                      {lang === 'bn' ? 'নতুন রুম তৈরি করুন' : 'Create New Room'}
+                    </Text>
+                    <Text style={{ fontSize: 12, color: colors.textMuted, marginTop: 1 }}>
+                      {lang === 'bn' ? 'আপনি এই রুমের Owner হিসেবে যুক্ত হবেন' : 'You will be the Owner of this room'}
+                    </Text>
+                  </View>
+                  <TouchableOpacity
+                    onPress={() => setCreateRoomOpen(false)}
+                    disabled={savingRoom}
+                    style={[styles.modalClosePill, { backgroundColor: colors.cardAlt }]}
+                  >
+                    <Ionicons name="close" size={16} color={colors.textMuted} />
+                  </TouchableOpacity>
+                </View>
                 <TextInput
                   value={newRoomName}
                   onChangeText={setNewRoomName}
-                  placeholder="Room Name"
-                  style={[styles.inputBox, { borderColor: colors.border, color: colors.text }]}
+                  placeholder={lang === 'bn' ? 'কমিউনিটি সেন্টার / রুমের নাম' : 'Community Center / Room Name'}
+                  placeholderTextColor={colors.textMuted}
+                  style={[styles.inputBox, { backgroundColor: colors.bg, borderColor: colors.border, color: colors.text }]}
                 />
                 <TextInput
                   value={newRoomAddress}
                   onChangeText={setNewRoomAddress}
-                  placeholder="Address"
-                  style={[styles.inputBox, { borderColor: colors.border, color: colors.text }]}
+                  placeholder={lang === 'bn' ? 'ঠিকানা / লোকেশন' : 'Address / Location'}
+                  placeholderTextColor={colors.textMuted}
+                  style={[styles.inputBox, { backgroundColor: colors.bg, borderColor: colors.border, color: colors.text }]}
                 />
                 <TextInput
                   value={newRoomPhone}
                   onChangeText={setNewRoomPhone}
-                  placeholder="Phone"
-                  style={[styles.inputBox, { borderColor: colors.border, color: colors.text }]}
+                  placeholder={lang === 'bn' ? 'ফোন নম্বর' : 'Phone Number'}
+                  placeholderTextColor={colors.textMuted}
+                  keyboardType="phone-pad"
+                  style={[styles.inputBox, { backgroundColor: colors.bg, borderColor: colors.border, color: colors.text }]}
                 />
-                <View style={{ flexDirection: 'row', gap: 8, marginTop: 8 }}>
-                  <TouchableOpacity onPress={() => setCreateRoomOpen(false)} disabled={savingRoom} style={[styles.modalBtn, { backgroundColor: colors.cardAlt }]}>
+                <View style={{ flexDirection: 'row', gap: 10, marginTop: 6 }}>
+                  <TouchableOpacity onPress={() => setCreateRoomOpen(false)} disabled={savingRoom} style={[styles.modalBtn, { backgroundColor: colors.cardAlt, borderColor: colors.border, borderWidth: 1 }]}>
                     <Text style={{ color: colors.text, fontWeight: '700' }}>{lang === 'bn' ? 'বাতিল' : 'Cancel'}</Text>
                   </TouchableOpacity>
                   <TouchableOpacity onPress={handleCreateRoom} disabled={savingRoom} style={[styles.modalBtn, { backgroundColor: colors.primary, opacity: savingRoom ? 0.7 : 1 }]}>
                     {savingRoom ? (
                       <ActivityIndicator size="small" color="#fff" />
                     ) : (
-                      <Text style={{ color: '#fff', fontWeight: '800' }}>{lang === 'bn' ? 'তৈরি করুন' : 'Create'}</Text>
+                      <Text style={{ color: '#fff', fontWeight: '800' }}>{lang === 'bn' ? 'তৈরি করুন' : 'Create Room'}</Text>
                     )}
                   </TouchableOpacity>
                 </View>
@@ -3437,15 +3531,32 @@ function MainApp({ onCheckUpdates }: { onCheckUpdates: () => void }) {
         <Modal visible={addCustOpen} transparent animationType="fade" onRequestClose={() => setAddCustOpen(false)}>
           <View style={styles.modalBackdrop}>
             <View style={[styles.modalBox, { backgroundColor: colors.card, borderColor: colors.border }]}>
-              <Text style={[styles.secHeading, { color: colors.text }]}>
-                {lang === 'bn' ? 'নতুন গ্রাহক যোগ করুন' : 'Add Customer'}
-              </Text>
+              <View style={styles.modalHeaderRow}>
+                <View style={[styles.modalHeaderIcon, { backgroundColor: colors.primarySoft }]}>
+                  <Ionicons name="person-add-outline" size={20} color={colors.primary} />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={[styles.modalHeaderTitle, { color: colors.text }]}>
+                    {lang === 'bn' ? 'নতুন গ্রাহক যোগ করুন' : 'Add Customer'}
+                  </Text>
+                  <Text style={{ fontSize: 12, color: colors.textMuted, marginTop: 1 }}>
+                    {lang === 'bn' ? 'গ্রাহকের নাম ও মোবাইল নম্বর দিন' : 'Enter customer contact details'}
+                  </Text>
+                </View>
+                <TouchableOpacity
+                  onPress={() => setAddCustOpen(false)}
+                  disabled={savingCustomer}
+                  style={[styles.modalClosePill, { backgroundColor: colors.cardAlt }]}
+                >
+                  <Ionicons name="close" size={16} color={colors.textMuted} />
+                </TouchableOpacity>
+              </View>
               <TextInput
                 value={newCustName}
                 onChangeText={setNewCustName}
                 placeholder={lang === 'bn' ? 'গ্রাহকের নাম' : 'Customer Name'}
                 placeholderTextColor={colors.textMuted}
-                style={[styles.inputBox, { borderColor: colors.border, color: colors.text }]}
+                style={[styles.inputBox, { backgroundColor: colors.bg, borderColor: colors.border, color: colors.text }]}
               />
               <TextInput
                 value={newCustPhone}
@@ -3453,17 +3564,17 @@ function MainApp({ onCheckUpdates }: { onCheckUpdates: () => void }) {
                 placeholder={lang === 'bn' ? 'মোবাইল নম্বর' : 'Phone Number'}
                 placeholderTextColor={colors.textMuted}
                 keyboardType="phone-pad"
-                style={[styles.inputBox, { borderColor: colors.border, color: colors.text }]}
+                style={[styles.inputBox, { backgroundColor: colors.bg, borderColor: colors.border, color: colors.text }]}
               />
               <TextInput
                 value={newCustAddress}
                 onChangeText={setNewCustAddress}
                 placeholder={lang === 'bn' ? 'গ্রাহকের ঠিকানা / লোকেশন' : 'Customer Address / Location'}
                 placeholderTextColor={colors.textMuted}
-                style={[styles.inputBox, { borderColor: colors.border, color: colors.text }]}
+                style={[styles.inputBox, { backgroundColor: colors.bg, borderColor: colors.border, color: colors.text }]}
               />
-              <View style={{ flexDirection: 'row', gap: 8, marginTop: 8 }}>
-                <TouchableOpacity onPress={() => setAddCustOpen(false)} disabled={savingCustomer} style={[styles.modalBtn, { backgroundColor: colors.cardAlt }]}>
+              <View style={{ flexDirection: 'row', gap: 10, marginTop: 4 }}>
+                <TouchableOpacity onPress={() => setAddCustOpen(false)} disabled={savingCustomer} style={[styles.modalBtn, { backgroundColor: colors.cardAlt, borderColor: colors.border, borderWidth: 1 }]}>
                   <Text style={{ color: colors.text, fontWeight: '700' }}>{lang === 'bn' ? 'বাতিল' : 'Cancel'}</Text>
                 </TouchableOpacity>
                 <TouchableOpacity onPress={handleAddCustomer} disabled={savingCustomer} style={[styles.modalBtn, { backgroundColor: colors.primary, opacity: savingCustomer ? 0.7 : 1 }]}>
@@ -3585,9 +3696,26 @@ function MainApp({ onCheckUpdates }: { onCheckUpdates: () => void }) {
         <Modal visible={addExpenseOpen} transparent animationType="fade" onRequestClose={() => setAddExpenseOpen(false)}>
           <View style={styles.modalBackdrop}>
             <View style={[styles.modalBox, { backgroundColor: colors.card, borderColor: colors.border }]}>
-              <Text style={[styles.secHeading, { color: colors.text }]}>
-                {lang === 'bn' ? 'নতুন খরচ যোগ করুন' : 'Add Expense'}
-              </Text>
+              <View style={styles.modalHeaderRow}>
+                <View style={[styles.modalHeaderIcon, { backgroundColor: colors.amberSoft }]}>
+                  <Ionicons name="receipt-outline" size={20} color={colors.amber} />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={[styles.modalHeaderTitle, { color: colors.text }]}>
+                    {lang === 'bn' ? 'নতুন খরচ যোগ করুন' : 'Add Expense'}
+                  </Text>
+                  <Text style={{ fontSize: 12, color: colors.textMuted, marginTop: 1 }}>
+                    {lang === 'bn' ? 'খরচের ধরন ও পরিমাণ লিখুন' : 'Select category and enter amount'}
+                  </Text>
+                </View>
+                <TouchableOpacity
+                  onPress={() => setAddExpenseOpen(false)}
+                  disabled={savingExpense}
+                  style={[styles.modalClosePill, { backgroundColor: colors.cardAlt }]}
+                >
+                  <Ionicons name="close" size={16} color={colors.textMuted} />
+                </TouchableOpacity>
+              </View>
               <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
                 {(['ELECTRICITY', 'SALARY', 'REPAIR', 'CLEANING', 'DECORATION_MATERIAL', 'FOOD', 'OTHER'] as const).map((cat) => (
                   <TouchableOpacity
@@ -3613,17 +3741,17 @@ function MainApp({ onCheckUpdates }: { onCheckUpdates: () => void }) {
                 keyboardType="numeric"
                 placeholder={lang === 'bn' ? 'খরচের পরিমাণ (৳)' : 'Amount (৳)'}
                 placeholderTextColor={colors.textMuted}
-                style={[styles.inputBox, { borderColor: colors.border, color: colors.text }]}
+                style={[styles.inputBox, { backgroundColor: colors.bg, borderColor: colors.border, color: colors.text }]}
               />
               <TextInput
                 value={expNote}
                 onChangeText={setExpNote}
                 placeholder={lang === 'bn' ? 'বিবরণ / নোট' : 'Note / Description'}
                 placeholderTextColor={colors.textMuted}
-                style={[styles.inputBox, { borderColor: colors.border, color: colors.text }]}
+                style={[styles.inputBox, { backgroundColor: colors.bg, borderColor: colors.border, color: colors.text }]}
               />
-              <View style={{ flexDirection: 'row', gap: 8, marginTop: 8 }}>
-                <TouchableOpacity onPress={() => setAddExpenseOpen(false)} disabled={savingExpense} style={[styles.modalBtn, { backgroundColor: colors.cardAlt }]}>
+              <View style={{ flexDirection: 'row', gap: 10, marginTop: 4 }}>
+                <TouchableOpacity onPress={() => setAddExpenseOpen(false)} disabled={savingExpense} style={[styles.modalBtn, { backgroundColor: colors.cardAlt, borderColor: colors.border, borderWidth: 1 }]}>
                   <Text style={{ color: colors.text, fontWeight: '700' }}>{lang === 'bn' ? 'বাতিল' : 'Cancel'}</Text>
                 </TouchableOpacity>
                 <TouchableOpacity onPress={handleAddExpense} disabled={savingExpense} style={[styles.modalBtn, { backgroundColor: colors.primary, opacity: savingExpense ? 0.7 : 1 }]}>
@@ -5450,10 +5578,63 @@ const styles = StyleSheet.create({
   primaryFullBtnText: { color: '#fff', fontWeight: '800', fontSize: 14 },
   inputInline: { flex: 1, borderWidth: 1, borderRadius: 12, paddingHorizontal: 12, paddingVertical: 9, fontSize: 14 },
   joinBtn: { paddingHorizontal: 16, borderRadius: 12, justifyContent: 'center' },
-  modalBackdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.45)', justifyContent: 'center', padding: 20 },
-  modalBox: { borderRadius: 20, borderWidth: 1, padding: 18, gap: 10 },
-  inputBox: { borderWidth: 1, borderRadius: 12, paddingHorizontal: 12, paddingVertical: 10, fontSize: 14 },
-  modalBtn: { flex: 1, alignItems: 'center', paddingVertical: 12, borderRadius: 12 },
+  modalBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(3, 10, 20, 0.56)',
+    justifyContent: 'center',
+    padding: 20,
+  },
+  modalBox: {
+    borderRadius: 26,
+    borderWidth: 1,
+    padding: 20,
+    gap: 12,
+    elevation: 18,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 12 },
+    shadowOpacity: 0.24,
+    shadowRadius: 24,
+  },
+  modalHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    marginBottom: 2,
+  },
+  modalHeaderIcon: {
+    width: 42,
+    height: 42,
+    borderRadius: 13,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  modalHeaderTitle: {
+    fontSize: 16.5,
+    fontWeight: '800',
+    letterSpacing: -0.2,
+  },
+  modalClosePill: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  inputBox: {
+    borderWidth: 1,
+    borderRadius: 14,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    fontSize: 14,
+  },
+  modalBtn: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    minHeight: 46,
+    paddingVertical: 12,
+    borderRadius: 14,
+  },
   calRow: { flexDirection: 'row', marginBottom: 6 },
   calHead: { flex: 1, textAlign: 'center', fontSize: 11, fontWeight: '800' },
   calGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 4 },
