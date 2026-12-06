@@ -123,6 +123,19 @@ service cloud.firestore {
              getAfter(/databases/$(database)/documents/rooms/$(roomId)).data.created_by_user_id == request.auth.uid;
     }
 
+    function isActiveOwnerAfter(roomId) {
+      return isSignedIn() &&
+             isValidId(roomId) &&
+             existsAfter(membershipPath(roomId, request.auth.uid)) &&
+             getAfter(membershipPath(roomId, request.auth.uid)).data.status == 'ACTIVE' &&
+             getAfter(membershipPath(roomId, request.auth.uid)).data.role == 'OWNER';
+    }
+
+    // Allows initial room-creation batch writes before the OWNER membership is committed
+    function isBootstrappingRoomOwner(roomId) {
+      return isRoomCreatorAfter(roomId) && isActiveOwnerAfter(roomId);
+    }
+
     function roomAllowsStaffCosts(roomId) {
       return isValidId(roomId) &&
              exists(/databases/$(database)/documents/rooms/$(roomId)) &&
@@ -337,9 +350,10 @@ service cloud.firestore {
       allow create: if isSignedIn() &&
                        isValidMembership(request.resource.data, membershipId) &&
                        (
-                         // Room creator bootstrapping own OWNER membership
+                         // Room creator bootstrapping own ACTIVE OWNER membership
                          (request.resource.data.user_id == request.auth.uid &&
                           request.resource.data.role == 'OWNER' &&
+                          request.resource.data.status == 'ACTIVE' &&
                           isRoomCreatorAfter(request.resource.data.room_id))
                          ||
                          // Existing room OWNER adding a member
@@ -397,8 +411,9 @@ service cloud.firestore {
     match /halls/{hallId} {
       allow get: if isSignedIn() && (resource == null || isActiveMember(resource.data.room_id));
       allow list: if isActiveMember(resource.data.room_id);
-      allow create: if canEditOps(request.resource.data.room_id) &&
-                       isValidRoomScopedDoc(request.resource.data);
+      allow create: if isValidRoomScopedDoc(request.resource.data) &&
+                       (canEditOps(request.resource.data.room_id) ||
+                        isBootstrappingRoomOwner(request.resource.data.room_id));
       allow update: if canEditOps(resource.data.room_id) &&
                        request.resource.data.room_id == resource.data.room_id &&
                        isValidRoomScopedDoc(request.resource.data);

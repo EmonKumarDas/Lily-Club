@@ -61,7 +61,7 @@ import { BookingModal } from './src/components/BookingModal';
 import { BookingDetailSheet } from './src/components/BookingDetailSheet';
 import { DatePickerModal } from './src/components/DatePickerModal';
 import { SafeScreen, useResponsiveLayout } from './src/components/ScreenShell';
-import { PrettyAlertModal, usePrettyAlert } from './src/components/PrettyAlertModal';
+import { ModernToastBanner, PrettyAlertModal, usePrettyAlert } from './src/components/PrettyAlertModal';
 
 SplashScreen.preventAutoHideAsync().catch(() => { });
 
@@ -376,15 +376,12 @@ function MainApp({ onCheckUpdates }: { onCheckUpdates: () => void }) {
   // Navigation & Data State
   const [activeTab, setActiveTab] = useState<TabKey>('home');
   const [tabHistory, setTabHistory] = useState<TabKey[]>([]);
-  const [toastMsg, setToastMsg] = useState<{ text: string; type: 'error' | 'info' } | null>(null);
+  const [toastMsg, setToastMsg] = useState<{ text: string; type: 'error' | 'info' | 'success'; key: number } | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const { alertState, showAlert, hideAlert } = usePrettyAlert();
 
-  const showToast = useCallback((text: string, type: 'error' | 'info' = 'info') => {
-    setToastMsg({ text, type });
-    setTimeout(() => {
-      setToastMsg((prev) => (prev?.text === text ? null : prev));
-    }, 3200);
+  const showToast = useCallback((text: string, type: 'error' | 'info' | 'success' = 'info') => {
+    setToastMsg({ text, type, key: Date.now() });
   }, []);
 
   const navigateTab = useCallback(
@@ -975,7 +972,7 @@ function MainApp({ onCheckUpdates }: { onCheckUpdates: () => void }) {
       setExpAmount('');
       setExpNote('');
       setAddExpenseOpen(false);
-      showToast(lang === 'bn' ? 'খরচ সংরক্ষণ করা হয়েছে!' : 'Expense saved!', 'info');
+      showToast(lang === 'bn' ? 'খরচ সংরক্ষণ করা হয়েছে!' : 'Expense saved!', 'success');
       void Promise.all([loadRoomData(), loadPeriodFinancials()]);
     } catch (err: any) {
       showAlert(lang === 'bn' ? 'ত্রুটি' : 'Error', err.message, 'error');
@@ -1288,6 +1285,7 @@ function MainApp({ onCheckUpdates }: { onCheckUpdates: () => void }) {
       });
       setCreateRoomOpen(false);
       await handleSwitchRoom(res.room.id);
+      showToast(lang === 'bn' ? 'নতুন রুম তৈরি হয়েছে!' : 'Room created!', 'success');
     } catch (err: any) {
       showAlert(lang === 'bn' ? 'ত্রুটি' : 'Error', err.message, 'error');
     } finally {
@@ -1337,7 +1335,7 @@ function MainApp({ onCheckUpdates }: { onCheckUpdates: () => void }) {
       setNewCustPhone('');
       setNewCustAddress('');
       setAddCustOpen(false);
-      showToast(lang === 'bn' ? 'গ্রাহক যুক্ত করা হয়েছে!' : 'Customer added!', 'info');
+      showToast(lang === 'bn' ? 'গ্রাহক যুক্ত করা হয়েছে!' : 'Customer added!', 'success');
       void loadRoomData();
     } catch (err: any) {
       showAlert(lang === 'bn' ? 'ত্রুটি' : 'Error', err.message, 'error');
@@ -1406,7 +1404,7 @@ function MainApp({ onCheckUpdates }: { onCheckUpdates: () => void }) {
       }).catch(() => {});
       if (res.user) setUser(res.user);
       setProfileModalOpen(false);
-      showToast(lang === 'bn' ? 'আপনার প্রোফাইল আপডেট হয়েছে!' : 'Profile updated!', 'info');
+      showToast(lang === 'bn' ? 'আপনার প্রোফাইল আপডেট হয়েছে!' : 'Profile updated!', 'success');
     } catch (err: any) {
       showAlert(lang === 'bn' ? 'ত্রুটি' : 'Error', err.message, 'error');
     } finally {
@@ -1507,7 +1505,7 @@ function MainApp({ onCheckUpdates }: { onCheckUpdates: () => void }) {
       });
       setActiveRoom(res.room);
       setClubSettingsOpen(false);
-      showToast(lang === 'bn' ? 'ক্লাবের তথ্য ও লোগো আপডেট হয়েছে!' : 'Club branding updated!', 'info');
+      showToast(lang === 'bn' ? 'ক্লাবের তথ্য ও লোগো আপডেট হয়েছে!' : 'Club branding updated!', 'success');
     } catch (err: any) {
       showAlert(lang === 'bn' ? 'ত্রুটি' : 'Error', err.message, 'error');
     } finally {
@@ -1990,6 +1988,15 @@ function MainApp({ onCheckUpdates }: { onCheckUpdates: () => void }) {
             }
           }}
         />
+        <ModernToastBanner
+          key={toastMsg?.key}
+          visible={Boolean(toastMsg)}
+          title={toastMsg?.text || ''}
+          tone={toastMsg?.type || 'info'}
+          colors={colors}
+          topOffset={8}
+          onDismiss={() => setToastMsg(null)}
+        />
         <PrettyAlertModal alert={alertState} onDismiss={hideAlert} colors={colors} lang={lang} />
       </SafeScreen>
     );
@@ -2125,6 +2132,15 @@ function MainApp({ onCheckUpdates }: { onCheckUpdates: () => void }) {
               </View>
             </View>
           </Modal>
+          <ModernToastBanner
+            key={toastMsg?.key}
+            visible={Boolean(toastMsg)}
+            title={toastMsg?.text || ''}
+            tone={toastMsg?.type || 'info'}
+            colors={colors}
+            topOffset={8}
+            onDismiss={() => setToastMsg(null)}
+          />
           <PrettyAlertModal alert={alertState} onDismiss={hideAlert} colors={colors} lang={lang} />
       </SafeScreen>
     );
@@ -2229,34 +2245,6 @@ function MainApp({ onCheckUpdates }: { onCheckUpdates: () => void }) {
             <ActivityIndicator size="small" color={colors.primary} />
             <Text style={{ fontSize: 12, fontWeight: '700', color: colors.primary }}>
               {lang === 'bn' ? 'ডাটা লোড হচ্ছে...' : 'Loading data...'}
-            </Text>
-          </View>
-        )}
-
-        {toastMsg && (
-          <View
-            style={[
-              styles.toastBanner,
-              {
-                backgroundColor: toastMsg.type === 'error' ? colors.crimsonSoft : colors.primarySoft,
-                borderColor: toastMsg.type === 'error' ? colors.crimson : colors.primary,
-              },
-            ]}
-          >
-            <Ionicons
-              name={toastMsg.type === 'error' ? 'alert-circle' : 'information-circle'}
-              size={18}
-              color={toastMsg.type === 'error' ? colors.crimson : colors.primary}
-            />
-            <Text
-              style={{
-                flex: 1,
-                fontSize: 12,
-                fontWeight: '800',
-                color: toastMsg.type === 'error' ? colors.crimson : colors.primary,
-              }}
-            >
-              {toastMsg.text}
             </Text>
           </View>
         )}
@@ -5026,6 +5014,15 @@ function MainApp({ onCheckUpdates }: { onCheckUpdates: () => void }) {
             }
           }}
         />
+        <ModernToastBanner
+          key={toastMsg?.key}
+          visible={Boolean(toastMsg)}
+          title={toastMsg?.text || ''}
+          tone={toastMsg?.type || 'info'}
+          colors={colors}
+          topOffset={8}
+          onDismiss={() => setToastMsg(null)}
+        />
         <PrettyAlertModal alert={alertState} onDismiss={hideAlert} colors={colors} lang={lang} />
     </SafeScreen>
   );
@@ -5431,17 +5428,6 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
-  },
-  toastBanner: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    marginHorizontal: 12,
-    marginTop: 8,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    borderRadius: 12,
-    borderWidth: 1.5,
   },
   slotOptionCard: {
     flexDirection: 'row',

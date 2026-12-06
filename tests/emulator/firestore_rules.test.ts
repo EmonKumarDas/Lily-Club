@@ -894,6 +894,142 @@ test('7. STAFF atomic POST /bookings transaction writes & strict STAFF/VIEWER re
   );
 });
 
+test('8. Owner creates new room via atomic writeBatch and sequential hall write (regression test)', async () => {
+  const newOwnerUid = 'uid_new_room_owner';
+  const outsiderUid = 'uid_noroom';
+  const newOwnerDb = testEnv.authenticatedContext(newOwnerUid).firestore();
+  const outsiderDb = testEnv.authenticatedContext(outsiderUid).firestore();
+  const now = Date.now();
+
+  // 8a. Atomic 5-document writeBatch bootstrap (rooms + memberships + room_secrets + room_join_lookup + halls)
+  const batchRoomId = 'room_atomic_new';
+  const batchJoinCode = 'ATOM1234';
+  const batchHallId = 'hall_atomic_new';
+  const atomicBatch = writeBatch(newOwnerDb);
+  atomicBatch.set(doc(newOwnerDb, 'rooms', batchRoomId), {
+    id: batchRoomId,
+    name: 'Atomic Owner Hall',
+    logo: null,
+    address: 'Dhaka',
+    phone: '01711111111',
+    default_language: 'bn',
+    join_approval_required: true,
+    allow_staff_costs: false,
+    is_deleted: false,
+    created_by_user_id: newOwnerUid,
+    created_at: now,
+    updated_at: now,
+  });
+  atomicBatch.set(doc(newOwnerDb, 'memberships', `${batchRoomId}_${newOwnerUid}`), {
+    id: `${batchRoomId}_${newOwnerUid}`,
+    room_id: batchRoomId,
+    user_id: newOwnerUid,
+    user_name: 'New Room Owner',
+    role: 'OWNER',
+    status: 'ACTIVE',
+    created_at: now,
+    updated_at: now,
+  });
+  atomicBatch.set(doc(newOwnerDb, 'room_secrets', batchRoomId), {
+    room_id: batchRoomId,
+    join_code: batchJoinCode,
+    updated_at: now,
+  });
+  atomicBatch.set(doc(newOwnerDb, 'room_join_lookup', batchJoinCode), {
+    room_id: batchRoomId,
+    join_code: batchJoinCode,
+    updated_at: now,
+  });
+  atomicBatch.set(doc(newOwnerDb, 'halls', batchHallId), {
+    id: batchHallId,
+    room_id: batchRoomId,
+    name: 'Atomic Owner Hall',
+    capacity: 500,
+    day_price: 0,
+    night_price: 0,
+    full_price: 0,
+    is_active: 1,
+    is_deleted: false,
+    created_at: now,
+    updated_at: now,
+  });
+  await assertSucceeds(atomicBatch.commit());
+
+  // 8b. Sequential bootstrap (4-doc batch followed by hall setDoc, matching mobile firebaseBackend)
+  const seqRoomId = 'room_seq_new';
+  const seqJoinCode = 'SEQU5678';
+  const seqHallId = 'hall_seq_new';
+  const seqBatch = writeBatch(newOwnerDb);
+  seqBatch.set(doc(newOwnerDb, 'rooms', seqRoomId), {
+    id: seqRoomId,
+    name: 'Sequential Owner Hall',
+    logo: null,
+    address: 'Chattogram',
+    phone: '01822222222',
+    default_language: 'bn',
+    join_approval_required: true,
+    allow_staff_costs: false,
+    is_deleted: false,
+    created_by_user_id: newOwnerUid,
+    created_at: now,
+    updated_at: now,
+  });
+  seqBatch.set(doc(newOwnerDb, 'memberships', `${seqRoomId}_${newOwnerUid}`), {
+    id: `${seqRoomId}_${newOwnerUid}`,
+    room_id: seqRoomId,
+    user_id: newOwnerUid,
+    user_name: 'New Room Owner',
+    role: 'OWNER',
+    status: 'ACTIVE',
+    created_at: now,
+    updated_at: now,
+  });
+  seqBatch.set(doc(newOwnerDb, 'room_secrets', seqRoomId), {
+    room_id: seqRoomId,
+    join_code: seqJoinCode,
+    updated_at: now,
+  });
+  seqBatch.set(doc(newOwnerDb, 'room_join_lookup', seqJoinCode), {
+    room_id: seqRoomId,
+    join_code: seqJoinCode,
+    updated_at: now,
+  });
+  await assertSucceeds(seqBatch.commit());
+  await assertSucceeds(
+    setDoc(doc(newOwnerDb, 'halls', seqHallId), {
+      id: seqHallId,
+      room_id: seqRoomId,
+      name: 'Sequential Owner Hall',
+      capacity: 500,
+      day_price: 0,
+      night_price: 0,
+      full_price: 0,
+      is_active: 1,
+      is_deleted: false,
+      created_at: now,
+      updated_at: now,
+    })
+  );
+
+  // 8c. Negative check: outsider creating a room cannot create a hall inside another room
+  const badBatch = writeBatch(outsiderDb);
+  badBatch.set(doc(outsiderDb, 'rooms', 'room_outsider_decoy'), {
+    id: 'room_outsider_decoy',
+    name: 'Decoy',
+    created_by_user_id: outsiderUid,
+    created_at: now,
+    updated_at: now,
+  });
+  badBatch.set(doc(outsiderDb, 'halls', 'hall_cross_tamper'), {
+    id: 'hall_cross_tamper',
+    room_id: batchRoomId,
+    name: 'Tampered Hall',
+    created_at: now,
+    updated_at: now,
+  });
+  await assertFails(badBatch.commit());
+});
+
 test('Teardown Firestore Rules Emulator Environment', async () => {
   if (testEnv) {
     await testEnv.cleanup();

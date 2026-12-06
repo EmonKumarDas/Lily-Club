@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Modal,
   View,
@@ -7,6 +7,9 @@ import {
   StyleSheet,
   Animated,
   Pressable,
+  PanResponder,
+  Platform,
+  StatusBar,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { AppColors, LIGHT_COLORS } from '../theme';
@@ -31,6 +34,17 @@ interface PrettyAlertModalProps {
   onDismiss: () => void;
   colors?: AppColors;
   lang?: 'bn' | 'en';
+}
+
+export interface ModernToastProps {
+  visible: boolean;
+  title: string;
+  message?: string;
+  tone?: PrettyAlertTone;
+  colors?: AppColors;
+  onDismiss: () => void;
+  durationMs?: number;
+  topOffset?: number;
 }
 
 export function formatAlertMessage(rawMessage: string | undefined, lang: 'bn' | 'en'): string {
@@ -91,6 +105,39 @@ export function inferAlertTone(
   return 'info';
 }
 
+function getToneConfig(tone: PrettyAlertTone, colors: AppColors) {
+  return {
+    error: {
+      icon: 'alert-circle' as const,
+      accent: colors.crimson,
+      softBg: colors.crimsonSoft,
+      ring: `${colors.crimson}24`,
+      border: `${colors.crimson}3D`,
+    },
+    warning: {
+      icon: 'warning' as const,
+      accent: colors.amber,
+      softBg: colors.amberSoft,
+      ring: `${colors.amber}24`,
+      border: `${colors.amber}3D`,
+    },
+    success: {
+      icon: 'checkmark-circle' as const,
+      accent: colors.primary,
+      softBg: colors.primarySoft,
+      ring: `${colors.primary}24`,
+      border: `${colors.primary}3D`,
+    },
+    info: {
+      icon: 'information-circle' as const,
+      accent: colors.primary,
+      softBg: colors.primarySoft,
+      ring: `${colors.primary}24`,
+      border: `${colors.primary}3D`,
+    },
+  }[tone];
+}
+
 export function usePrettyAlert() {
   const [alertState, setAlertState] = useState<PrettyAlertState | null>(null);
 
@@ -113,24 +160,235 @@ export function usePrettyAlert() {
   return { alertState, showAlert, hideAlert };
 }
 
+/**
+ * Modern floating Toast UI card with spring entrance, swipe-up dismissal,
+ * glowing tone badge, and animated auto-dismiss progress bar.
+ */
+export const ModernToastBanner: React.FC<ModernToastProps> = ({
+  visible,
+  title,
+  message,
+  tone = 'info',
+  colors = LIGHT_COLORS,
+  onDismiss,
+  durationMs,
+  topOffset,
+}) => {
+  const translateY = useRef(new Animated.Value(-72)).current;
+  const opacity = useRef(new Animated.Value(0)).current;
+  const scale = useRef(new Animated.Value(0.95)).current;
+  const progress = useRef(new Animated.Value(1)).current;
+  const closingRef = useRef(false);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const effectiveDuration = durationMs ?? (tone === 'error' || tone === 'warning' ? 4600 : 3400);
+
+  const dismissSmooth = useCallback(() => {
+    if (closingRef.current) return;
+    closingRef.current = true;
+    if (timerRef.current) {
+      clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+    Animated.parallel([
+      Animated.timing(translateY, {
+        toValue: -64,
+        duration: 160,
+        useNativeDriver: true,
+      }),
+      Animated.timing(opacity, {
+        toValue: 0,
+        duration: 150,
+        useNativeDriver: true,
+      }),
+      Animated.timing(scale, {
+        toValue: 0.96,
+        duration: 150,
+        useNativeDriver: true,
+      }),
+    ]).start(() => {
+      onDismiss();
+    });
+  }, [onDismiss, opacity, scale, translateY]);
+
+  const panResponder = useRef(
+    PanResponder.create({
+      onMoveShouldSetPanResponder: (_evt, g) => Math.abs(g.dy) > 6 && g.dy < 0,
+      onPanResponderMove: (_evt, g) => {
+        if (g.dy < 0) {
+          translateY.setValue(g.dy);
+        }
+      },
+      onPanResponderRelease: (_evt, g) => {
+        if (g.dy < -24 || g.vy < -0.4) {
+          dismissSmooth();
+        } else {
+          Animated.spring(translateY, {
+            toValue: 0,
+            friction: 7,
+            tension: 110,
+            useNativeDriver: true,
+          }).start();
+        }
+      },
+    })
+  ).current;
+
+  useEffect(() => {
+    if (!visible) return;
+    closingRef.current = false;
+    translateY.setValue(-72);
+    opacity.setValue(0);
+    scale.setValue(0.95);
+    progress.setValue(1);
+
+    Animated.parallel([
+      Animated.spring(translateY, {
+        toValue: 0,
+        friction: 7.5,
+        tension: 95,
+        useNativeDriver: true,
+      }),
+      Animated.spring(scale, {
+        toValue: 1,
+        friction: 7.5,
+        tension: 95,
+        useNativeDriver: true,
+      }),
+      Animated.timing(opacity, {
+        toValue: 1,
+        duration: 180,
+        useNativeDriver: true,
+      }),
+    ]).start();
+
+    Animated.timing(progress, {
+      toValue: 0,
+      duration: effectiveDuration,
+      useNativeDriver: false,
+    }).start();
+
+    timerRef.current = setTimeout(() => {
+      dismissSmooth();
+    }, effectiveDuration);
+
+    return () => {
+      if (timerRef.current) {
+        clearTimeout(timerRef.current);
+        timerRef.current = null;
+      }
+    };
+  }, [visible, title, message, tone, effectiveDuration, dismissSmooth, opacity, progress, scale, translateY]);
+
+  if (!visible) return null;
+
+  const toneConfig = getToneConfig(tone, colors);
+  const surfaceBg = colors.mode === 'dark' ? '#13141A' : '#FFFFFF';
+  const defaultTop =
+    topOffset ??
+    (Platform.OS === 'ios' ? 54 : Math.max((StatusBar.currentHeight || 24) + 10, 34));
+
+  const progressWidth = progress.interpolate({
+    inputRange: [0, 1],
+    outputRange: ['0%', '100%'],
+  });
+
+  return (
+    <View
+      pointerEvents="box-none"
+      style={[styles.toastPortal, { top: defaultTop }]}
+    >
+      <Animated.View
+        {...panResponder.panHandlers}
+        style={[
+          styles.toastCard,
+          {
+            backgroundColor: surfaceBg,
+            borderColor: toneConfig.border,
+            shadowColor: colors.mode === 'dark' ? '#000000' : '#0F172A',
+            opacity,
+            transform: [{ translateY }, { scale }],
+          },
+        ]}
+      >
+        <View style={styles.toastRow}>
+          <View style={[styles.toastAccentBar, { backgroundColor: toneConfig.accent }]} />
+
+          <View style={[styles.toastIconWrap, { backgroundColor: toneConfig.softBg, borderColor: toneConfig.ring }]}>
+            <Ionicons name={toneConfig.icon} size={20} color={toneConfig.accent} />
+          </View>
+
+          <View style={styles.toastTextWrap}>
+            <Text
+              style={[styles.toastTitle, { color: colors.text }]}
+              numberOfLines={message ? 2 : 3}
+            >
+              {title}
+            </Text>
+            {message ? (
+              <Text
+                style={[styles.toastMessage, { color: colors.textMuted }]}
+                numberOfLines={4}
+              >
+                {message}
+              </Text>
+            ) : null}
+          </View>
+
+          <TouchableOpacity
+            onPress={dismissSmooth}
+            hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+            activeOpacity={0.75}
+            style={[styles.toastCloseBtn, { backgroundColor: colors.cardAlt }]}
+          >
+            <Ionicons name="close" size={15} color={colors.textMuted} />
+          </TouchableOpacity>
+        </View>
+
+        <View style={[styles.toastProgressTrack, { backgroundColor: `${toneConfig.accent}18` }]}>
+          <Animated.View
+            style={[
+              styles.toastProgressFill,
+              {
+                backgroundColor: toneConfig.accent,
+                width: progressWidth,
+              },
+            ]}
+          />
+        </View>
+      </Animated.View>
+    </View>
+  );
+};
+
 export const PrettyAlertModal: React.FC<PrettyAlertModalProps> = ({
   alert,
   onDismiss,
   colors = LIGHT_COLORS,
   lang = 'bn',
 }) => {
-  const scaleAnim = useRef(new Animated.Value(0.92)).current;
+  const scaleAnim = useRef(new Animated.Value(0.94)).current;
+  const translateYAnim = useRef(new Animated.Value(20)).current;
   const opacityAnim = useRef(new Animated.Value(0)).current;
 
+  const hasCustomActions = Boolean(alert?.actions && alert.actions.length > 0);
+
   useEffect(() => {
-    if (alert) {
-      scaleAnim.setValue(0.92);
+    if (alert && hasCustomActions) {
+      scaleAnim.setValue(0.94);
+      translateYAnim.setValue(20);
       opacityAnim.setValue(0);
       Animated.parallel([
         Animated.spring(scaleAnim, {
           toValue: 1,
-          friction: 7,
-          tension: 110,
+          friction: 7.5,
+          tension: 105,
+          useNativeDriver: true,
+        }),
+        Animated.spring(translateYAnim, {
+          toValue: 0,
+          friction: 7.5,
+          tension: 105,
           useNativeDriver: true,
         }),
         Animated.timing(opacityAnim, {
@@ -140,51 +398,43 @@ export const PrettyAlertModal: React.FC<PrettyAlertModalProps> = ({
         }),
       ]).start();
     }
-  }, [alert, scaleAnim, opacityAnim]);
+  }, [alert, hasCustomActions, scaleAnim, translateYAnim, opacityAnim]);
 
   if (!alert) return null;
 
   const tone: PrettyAlertTone = alert.tone || inferAlertTone(alert.title, alert.actions);
-
-  const toneConfig = {
-    error: {
-      icon: 'alert-circle' as const,
-      accent: colors.crimson,
-      softBg: colors.crimsonSoft,
-      ring: `${colors.crimson}28`,
-    },
-    warning: {
-      icon: 'warning' as const,
-      accent: colors.amber,
-      softBg: colors.amberSoft,
-      ring: `${colors.amber}28`,
-    },
-    success: {
-      icon: 'checkmark-circle' as const,
-      accent: colors.primary,
-      softBg: colors.primarySoft,
-      ring: `${colors.primary}28`,
-    },
-    info: {
-      icon: 'information-circle' as const,
-      accent: colors.primary,
-      softBg: colors.primarySoft,
-      ring: `${colors.primary}28`,
-    },
-  }[tone];
-
-  const actions: PrettyAlertAction[] =
-    alert.actions && alert.actions.length > 0
-      ? alert.actions
-      : [
-          {
-            text: lang === 'bn' ? 'ঠিক আছে' : 'OK',
-            style: tone === 'error' ? 'destructive' : 'default',
-          },
-        ];
-
+  const toneConfig = getToneConfig(tone, colors);
   const displayMessage = formatAlertMessage(alert.message, lang);
+
+  // Pop-up messages without interactive action buttons render as modern floating Toast UI
+  if (!hasCustomActions) {
+    return (
+      <Modal
+        visible={Boolean(alert)}
+        transparent
+        animationType="none"
+        statusBarTranslucent
+        onRequestClose={onDismiss}
+      >
+        <View style={styles.toastModalRoot} pointerEvents="box-none">
+          <Pressable style={StyleSheet.absoluteFill} onPress={onDismiss} />
+          <ModernToastBanner
+            visible={Boolean(alert)}
+            title={alert.title}
+            message={displayMessage || undefined}
+            tone={tone}
+            colors={colors}
+            onDismiss={onDismiss}
+          />
+        </View>
+      </Modal>
+    );
+  }
+
+  // Confirmation dialogs with interactive action buttons render as a sleek modern dialog card
+  const actions: PrettyAlertAction[] = alert.actions!;
   const cancelAction = actions.find((a) => a.style === 'cancel');
+  const surfaceBg = colors.mode === 'dark' ? '#13141A' : '#FFFFFF';
 
   const handleBackdropPress = () => {
     onDismiss();
@@ -207,70 +457,71 @@ export const PrettyAlertModal: React.FC<PrettyAlertModalProps> = ({
           style={[
             styles.card,
             {
-              backgroundColor: colors.card,
+              backgroundColor: surfaceBg,
               borderColor: colors.border,
-              transform: [{ scale: scaleAnim }],
+              transform: [{ translateY: translateYAnim }, { scale: scaleAnim }],
             },
           ]}
         >
-          {/* Subtle Top Accent Bar */}
-          <View style={[styles.topStrip, { backgroundColor: toneConfig.accent }]} />
-
-          <View style={styles.body}>
-            {/* Layered Icon Halo */}
-            <View style={[styles.outerHalo, { backgroundColor: toneConfig.ring }]}>
-              <View style={[styles.innerBadge, { backgroundColor: toneConfig.softBg }]}>
-                <Ionicons name={toneConfig.icon} size={30} color={toneConfig.accent} />
-              </View>
+          <View style={styles.cardHeader}>
+            <View style={[styles.dialogIconBox, { backgroundColor: toneConfig.softBg, borderColor: toneConfig.ring }]}>
+              <Ionicons name={toneConfig.icon} size={24} color={toneConfig.accent} />
             </View>
-
-            <Text style={[styles.title, { color: colors.text }]}>{alert.title}</Text>
-
-            {displayMessage ? (
-              <Text style={[styles.message, { color: colors.textMuted }]}>
-                {displayMessage}
-              </Text>
-            ) : null}
-
-            <View
-              style={[
-                styles.actionsRow,
-                actions.length > 2 && { flexDirection: 'column' },
-              ]}
+            <View style={{ flex: 1 }}>
+              <Text style={[styles.title, { color: colors.text }]}>{alert.title}</Text>
+              {displayMessage ? (
+                <Text style={[styles.message, { color: colors.textMuted }]}>
+                  {displayMessage}
+                </Text>
+              ) : null}
+            </View>
+            <TouchableOpacity
+              onPress={handleBackdropPress}
+              hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+              style={[styles.dialogCloseBtn, { backgroundColor: colors.cardAlt }]}
             >
-              {actions.map((act, idx) => {
-                const isCancel = act.style === 'cancel';
-                const isDestructive = act.style === 'destructive';
-                const bg = isCancel
-                  ? colors.cardAlt
-                  : isDestructive
-                  ? colors.crimson
-                  : colors.primary;
-                const txtColor = isCancel ? colors.text : '#FFFFFF';
-                const borderColor = isCancel ? colors.border : bg;
+              <Ionicons name="close" size={16} color={colors.textMuted} />
+            </TouchableOpacity>
+          </View>
 
-                return (
-                  <TouchableOpacity
-                    key={`${act.text}-${idx}`}
-                    activeOpacity={0.85}
-                    onPress={() => {
-                      onDismiss();
-                      if (act.onPress) void act.onPress();
-                    }}
-                    style={[
-                      styles.btn,
-                      {
-                        flex: actions.length <= 2 ? 1 : undefined,
-                        backgroundColor: bg,
-                        borderColor,
-                      },
-                    ]}
-                  >
-                    <Text style={[styles.btnText, { color: txtColor }]}>{act.text}</Text>
-                  </TouchableOpacity>
-                );
-              })}
-            </View>
+          <View
+            style={[
+              styles.actionsRow,
+              actions.length > 2 && { flexDirection: 'column' },
+            ]}
+          >
+            {actions.map((act, idx) => {
+              const isCancel = act.style === 'cancel';
+              const isDestructive = act.style === 'destructive';
+              const bg = isCancel
+                ? colors.cardAlt
+                : isDestructive
+                ? colors.crimson
+                : colors.primary;
+              const txtColor = isCancel ? colors.text : '#FFFFFF';
+              const borderColor = isCancel ? colors.border : bg;
+
+              return (
+                <TouchableOpacity
+                  key={`${act.text}-${idx}`}
+                  activeOpacity={0.85}
+                  onPress={() => {
+                    onDismiss();
+                    if (act.onPress) void act.onPress();
+                  }}
+                  style={[
+                    styles.btn,
+                    {
+                      flex: actions.length <= 2 ? 1 : undefined,
+                      backgroundColor: bg,
+                      borderColor,
+                    },
+                  ]}
+                >
+                  <Text style={[styles.btnText, { color: txtColor }]}>{act.text}</Text>
+                </TouchableOpacity>
+              );
+            })}
           </View>
         </Animated.View>
       </Animated.View>
@@ -279,62 +530,128 @@ export const PrettyAlertModal: React.FC<PrettyAlertModalProps> = ({
 };
 
 const styles = StyleSheet.create({
+  toastModalRoot: {
+    flex: 1,
+    backgroundColor: 'transparent',
+  },
+  toastPortal: {
+    position: 'absolute',
+    left: 14,
+    right: 14,
+    alignItems: 'center',
+    zIndex: 9999,
+  },
+  toastCard: {
+    width: '100%',
+    maxWidth: 440,
+    borderRadius: 18,
+    borderWidth: 1,
+    overflow: 'hidden',
+    elevation: 14,
+    shadowOffset: { width: 0, height: 8 },
+    shadowOpacity: 0.16,
+    shadowRadius: 18,
+  },
+  toastRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 12,
+    paddingRight: 12,
+    paddingLeft: 10,
+    gap: 11,
+  },
+  toastAccentBar: {
+    width: 3.5,
+    alignSelf: 'stretch',
+    borderRadius: 4,
+  },
+  toastIconWrap: {
+    width: 38,
+    height: 38,
+    borderRadius: 12,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  toastTextWrap: {
+    flex: 1,
+  },
+  toastTitle: {
+    fontSize: 13.5,
+    fontWeight: '800',
+    letterSpacing: -0.15,
+  },
+  toastMessage: {
+    fontSize: 12.2,
+    lineHeight: 17.5,
+    fontWeight: '500',
+    marginTop: 2,
+  },
+  toastCloseBtn: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  toastProgressTrack: {
+    height: 2.5,
+    width: '100%',
+  },
+  toastProgressFill: {
+    height: '100%',
+    borderRadius: 2,
+  },
   backdrop: {
     flex: 1,
-    backgroundColor: 'rgba(6, 20, 38, 0.58)',
+    backgroundColor: 'rgba(3, 10, 20, 0.52)',
     justifyContent: 'center',
     alignItems: 'center',
-    paddingHorizontal: 24,
+    paddingHorizontal: 20,
   },
   card: {
     width: '100%',
-    maxWidth: 350,
+    maxWidth: 380,
     borderRadius: 24,
     borderWidth: 1,
-    overflow: 'hidden',
-    elevation: 16,
+    padding: 20,
+    elevation: 18,
     shadowColor: '#000',
-    shadowOffset: { width: 0, height: 10 },
-    shadowOpacity: 0.22,
-    shadowRadius: 20,
+    shadowOffset: { width: 0, height: 12 },
+    shadowOpacity: 0.24,
+    shadowRadius: 24,
   },
-  topStrip: {
-    height: 4,
-    width: '100%',
+  cardHeader: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 12,
   },
-  body: {
-    paddingHorizontal: 22,
-    paddingTop: 24,
-    paddingBottom: 20,
-    alignItems: 'center',
-  },
-  outerHalo: {
-    width: 68,
-    height: 68,
-    borderRadius: 34,
+  dialogIconBox: {
+    width: 44,
+    height: 44,
+    borderRadius: 14,
+    borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    marginBottom: 14,
+    marginTop: 2,
   },
-  innerBadge: {
-    width: 52,
-    height: 52,
-    borderRadius: 26,
+  dialogCloseBtn: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
     alignItems: 'center',
     justifyContent: 'center',
   },
   title: {
-    fontSize: 18,
+    fontSize: 16.5,
     fontWeight: '800',
-    textAlign: 'center',
     letterSpacing: -0.2,
   },
   message: {
     fontSize: 13.5,
-    lineHeight: 20,
+    lineHeight: 19.5,
     fontWeight: '500',
-    textAlign: 'center',
-    marginTop: 8,
+    marginTop: 5,
   },
   actionsRow: {
     flexDirection: 'row',
@@ -351,7 +668,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   btnText: {
-    fontSize: 14,
+    fontSize: 13.5,
     fontWeight: '800',
   },
 });

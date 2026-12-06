@@ -165,7 +165,7 @@ async function requireCurrentUser() {
     const userRef = doc(firestore, 'users', u.uid);
     const snap = await getDoc(userRef);
     if (snap.exists()) {
-      return { id: u.uid, ...snap.data() } as any;
+      return { ...snap.data(), id: u.uid } as any;
     }
     const tsNow = Date.now();
     const profile = {
@@ -686,7 +686,11 @@ export async function firebaseApiDispatch<T = any>(
       join_code: joinCode,
       updated_at: now,
     });
-    batch.set(doc(firestore, 'halls', hallId), {
+    await batch.commit();
+
+    // Create default Main Hall after membership is committed so both legacy and
+    // updated Firestore security rules accept the room-scoped hall write.
+    await setDoc(doc(firestore, 'halls', hallId), {
       id: hallId,
       room_id: roomId,
       name: roomName || 'Main Hall',
@@ -699,7 +703,6 @@ export async function firebaseApiDispatch<T = any>(
       created_at: now,
       updated_at: now,
     });
-    await batch.commit();
 
     memberRoleCache.set(`${roomId}_${user.id}`, { ts: now, role: 'OWNER' });
     await AsyncStorage.setItem(KEY_ACTIVE_ROOM, roomId);
